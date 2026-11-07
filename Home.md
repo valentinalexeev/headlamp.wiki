@@ -27,7 +27,7 @@ value is a placeholder (`example.com`, `<your-...>`). Run it from **your own pri
 The private repo vendors this repo as a git submodule (`vendor/headlamp`). It holds your Terraform root
 stacks, encrypted state, Ansible inventory, variables and vault, the config of your container host and route lists.
 
-**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.10.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
+**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
 bootstrap guide. [`examples/private-repo/`](examples-private-repo) is the skeleton to copy.
 
 ## Images and releases
@@ -62,4 +62,4 @@ enforces the discipline:
 `make hooks` enables the commit hook; `make lint` runs shellcheck; `make test-tf-run` runs the
 state-wrapper tests. See `CLAUDE.md` for the rules about what may never be committed here.
 
-Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.10.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.10.0/LICENSE).
+Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/LICENSE).
