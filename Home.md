@@ -2,15 +2,18 @@
 
 Infrastructure code for a self-hosted, Tailscale-compatible network:
 
-- **headscale** control server on Fly.io (`apps/fly/headscale`)
-- **exit nodes**: a Fly machine (`apps/fly/exit-ams`) and VM-based nodes on Yandex Cloud, Oracle
-  Cloud, AWS, Cloud.ru or Selectel. The directory `terraform/modules/exit-node-vm` creates the VM nodes. The Ansible roles in `ansible/` configure them.
+- **headscale** control server (`apps/headscale`)
+- **central nodes on any host**: headscale, node-control and funnel-ingress as published container images. Run them on
+  AWS (`terraform/modules/control-host/aws` with `examples/compose/control/`), on any Docker host with the same
+  compose files, or on Fly.io (a `fly.toml` per app)
+- **exit nodes**: a container image (`apps/exit-node`) and VM-based nodes on Yandex Cloud, Oracle
+  Cloud, AWS, Cloud.ru or OpenStack clouds such as Selectel. The directory `terraform/modules/exit-node-vm` creates the VM nodes. The Ansible roles in `ansible/` configure them.
 - **split-tunnel route provisioning**: nodes advertise routes for chosen ASNs/hostnames so those
   services leave from a chosen country (`ansible/roles/route-provisioner`)
-- **node-control** (`apps/fly/node-control`): a small web UI, only on the tailnet, to start and stop the VM nodes.
+- **node-control** (`apps/node-control`): a small web UI, only on the tailnet, to start and stop the VM nodes.
   It can also schedule browser-script checks. These run on a node through **task-runner** (`apps/task-runner`,
   `ansible/roles/task-runner`).
-- **funnel-ingress**: publishes tailnet services under stable public names, Funnel-style (`apps/fly/funnel-ingress`)
+- **funnel-ingress**: publishes tailnet services under stable public names, Funnel-style (`apps/funnel-ingress`)
 - **tailguard** (`apps/tailguard`): a WireGuard server that sends its traffic out through a tailnet exit node.
   A plain-WireGuard device, for example a home router, can then use your exit nodes.
   It has a watchdog sidecar and a sidecar that follows the exit node.
@@ -22,14 +25,19 @@ Infrastructure code for a self-hosted, Tailscale-compatible network:
 It contains no secrets, no state, and nothing that identifies a deployment: every site-specific
 value is a placeholder (`example.com`, `<your-...>`). Run it from **your own private repo**.
 The private repo vendors this repo as a git submodule (`vendor/headlamp`). It holds your Terraform root
-stacks, encrypted state, Ansible inventory, variables and vault, Fly configs and route lists.
+stacks, encrypted state, Ansible inventory, variables and vault, the config of your container host and route lists.
 
-**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.9.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
-bootstrap guide. [`examples/private-repo/`](https://github.com/valentinalexeev/headlamp/blob/v0.9.0/examples/private-repo) is the skeleton to copy.
+**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.10.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
+bootstrap guide. [`examples/private-repo/`](examples-private-repo) is the skeleton to copy.
 
 ## Images and releases
 
-CI publishes the components that run as containers to GHCR. [`docs/images.md`](images) explains what each image does and how they fit together, and [`VERSIONING.md`](VERSIONING) covers tags and release rules.
+CI publishes the components that run as containers to GHCR. They run on any container host. These targets are
+ready to use, and none of them is the default:
+
+- **AWS:** `terraform/modules/control-host/aws` builds the host, and `examples/compose/control/` runs the central nodes on it.
+- **Any Docker host:** the same compose files, with the published images and your config mounted.
+- **Fly.io:** a `fly.toml` per app and an overlay deploy in `examples/private-repo/`. [`docs/images.md`](images) explains what each image does, how they fit together and what each needs from its host, and [`VERSIONING.md`](VERSIONING) covers tags and release rules.
 
 ## Terraform state workflow
 
@@ -54,4 +62,4 @@ enforces the discipline:
 `make hooks` enables the commit hook; `make lint` runs shellcheck; `make test-tf-run` runs the
 state-wrapper tests. See `CLAUDE.md` for the rules about what may never be committed here.
 
-Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.9.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.9.0/LICENSE).
+Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.10.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.10.0/LICENSE).

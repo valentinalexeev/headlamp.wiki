@@ -1,0 +1,80 @@
+# tailscale-userspace-socks
+
+This role runs a second `tailscaled` in userspace-networking mode next to the normal one on the host. It
+joins the tailnet as its own node (`socks_hostname`) and uses `socks_exit_node` as its exit node.
+It exposes a loopback SOCKS5 port (`socks_listen`). A local proxy (for example xray) can dial exit-bound traffic into that port.
+This traffic then leaves through the exit node. The traffic of the host itself, its routing and its primary tailscaled do not change.
+
+## Relation to the base role
+
+Run the `tailscale` role first. It provides `/usr/sbin/tailscaled` and
+`/usr/bin/tailscale` (this role fails early if they are missing) and `headscale_login_server`.
+This role uses a separate socket, state dir and unit (`tailscaled-socks.service`).
+
+## Variables
+
+| Variable | Default | Notes |
+|---|---|---|
+| `socks_listen` | `127.0.0.1:1055` | Must match `127.0.0.1:<port>` or `[::1]:<port>` exactly (asserted). |
+| `socks_hostname` | `""` | Required. Tailnet name of this second node. |
+| `socks_exit_node` | `""` | Required. Node name or tailnet IP. |
+| `socks_authkey` | `""` | Required until the node is logged in. Never logged. |
+| `socks_user` | `tailscaled-socks` | System user/group the daemon runs as (created, no shell, no home); must not be `root`. |
+| `socks_state_dir` | `/var/lib/tailscaled-socks` | Must be `/var/lib/<dir>`; becomes `StateDirectory` (mode 0700). |
+| `socks_socket` | `/run/tailscaled-socks/tailscaled.sock` | Must be `/run/<dir>/<file>`; dir becomes `RuntimeDirectory` (mode 0700). |
+| `socks_login_server` | `headscale_login_server` | No fallback: the caller or base role must set `headscale_login_server` (asserted). |
+| `socks_verify_url` | `https://ifconfig.me` | Used by the verify tasks. |
+
+## Behaviour
+
+1. Preflight asserts: variables, loopback listener, binaries present.
+2. Create the `socks_user` system user and group. Install, enable and start the unit (the role restarts it on unit change).
+3. If `status --json` reports a `BackendState` other than `Running`, run `tailscale up --timeout=60s`:
+   - First login (needs a key): use `--auth-key=file:<0600 temp file>`. The role removes the file afterwards.
+     The key never appears on a command line or in logs. Use no exit node flags, because the exit node peer
+     is not yet in the netmap.
+   - Re-join of a logged-in node (for example `Stopped`): use no key. State `--exit-node=...
+     --exit-node-allow-lan-access=false` again, so that `up` does not refuse because of existing prefs.
+4. Always run `tailscale set --exit-node=... --exit-node-allow-lan-access=false`, with retries for netmap lag.
+5. Assert that `status --json` then reports an `ExitNodeStatus`. This step is not optional. Only `--check` skips it.
+   Assert also that the one peer marked `ExitNode` is `socks_exit_node`. The match is by host
+   name, MagicDNS name or tailnet IP.
+
+   Without a selected exit node, the SOCKS port would egress
+   from this host. In that case, the run fails with a message that names the likely causes: exit node offline,
+   route not approved, ACL.
+
+Verification (not run by default): `ansible-playbook ... --tags socks-verify` fetches
+`socks_verify_url` through the SOCKS port and directly. It prints both results. The SOCKS result must
+equal the egress address of the exit node. The direct result must differ.
+
+## Privileges
+
+The daemon runs as `socks_user` (`User=`/`Group=`). It has an empty `CapabilityBoundingSet=` and
+`AmbientCapabilities=` (userspace networking needs none). It also has `NoNewPrivileges`, `ProtectSystem=strict`,
+`ProtectHome` and `PrivateTmp`.
+
+systemd creates `StateDirectory` (`/var/lib/tailscaled-socks`) and
+`RuntimeDirectory` (`/run/tailscaled-socks`), owned by that user, mode `0700`. On a host where the
+unit previously ran as root, systemd changes the owner of the existing state directory on the next start.
+
+The Ansible tasks drive it as root: `sudo tailscale --socket=/run/tailscaled-socks/tailscaled.sock
+status`. Root can open the socket inside the `0700` directory, because root bypasses file permissions.
+Tailscaled grants write access on its LocalAPI to uid 0 and to its own uid, so `up` and `set` work.
+Other users cannot reach the socket at all. After the first run, verify on the host:
+
+    sudo ls -ld /run/tailscaled-socks /var/lib/tailscaled-socks   # tailscaled-socks, drwx------
+    ps -o user= -C tailscaled                                      # root (primary) and tailscaled-socks
+    sudo tailscale --socket=/run/tailscaled-socks/tailscaled.sock status
+
+## Security notes
+
+- The SOCKS listener is loopback-only. The role refuses anything else. SOCKS5 here has no
+  authentication, so never expose it on a routable address.
+- Keep `socks_authkey` in a vault. Use a pre-auth key whose ACL tag allows only what this node
+  needs. The tag comes from the key, not from the client.
+- The exit node applies only to traffic dialled through this SOCKS port, because the primary
+  tailscaled and the host routing table are not involved.
+- Assumption: a userspace-networking tailscaled applies its selected exit node to
+  connections made through its SOCKS5 server. This role does not guarantee it. Verify it on a real host with the
+  verify tasks above.
