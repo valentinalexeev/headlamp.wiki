@@ -70,6 +70,8 @@ Fly.io, `fly.toml`).
 | `FLY_API_TOKEN` | The app-scoped deploy token for the controlled Fly app or apps. |
 | `ADMIN_CONFIG` | Optional. The path of the admin roles file (see "Admin roles"). A file that does not parse, has an unknown field or names an unknown role stops the start. |
 | `ADMIN_USERS` | Optional. Comma-separated tailnet logins that get the `owner` role. |
+| `ADMIN_DB` | Optional. The path of the SQLite file for the roles and grants that you change in the UI (see "Change roles in the UI"). If it is not set and `REDIS_URL` is set, Redis keeps them. If neither is set, the Access page is off. |
+| `ADMIN_REDIS_KEY` | Optional. The Redis key prefix for the roles and grants. The default is `<app>:admin`, with the app named as for the tailnet state. |
 
 ## Admin roles
 
@@ -90,7 +92,8 @@ A permission is a feature and a level. A higher level includes the lower ones:
 | `tasks` | tasks, runs, sessions, config | run now, cancel, start or stop a session | edit config and secrets |
 | `policy` | the policy, preview | | apply, confirm, revert |
 | `funnel` | state, config, audit | | namespaces, keys, routes, blocks |
-| `audit` | the activity page | | |
+| `audit` | the activity page, the change log of roles and grants | | |
+| `admin` | the Access page: roles, grants, export | | change roles and grants, import |
 
 The built-in roles:
 
@@ -98,7 +101,7 @@ The built-in roles:
 |---|---|
 | `viewer` | `view` on every feature |
 | `operator` | `viewer`, plus `operate` on `nodes`, `tasks` and `enroll` |
-| `owner` | `admin` on every feature |
+| `owner` | `admin` on every feature, `admin` included |
 
 A user who holds no permission sees no page and gets `403` everywhere. A tagged node is never a user. The menu shows
 only the pages a user can open. Buttons for actions a user cannot do still show, but the server refuses the request.
@@ -109,11 +112,12 @@ Three sources add up:
 
 1. `ADMIN_USERS`: each login is an `owner`.
 2. `ADMIN_CONFIG`: a JSON file with custom roles and grants. Mount it like `NODES_CONFIG`. The UI cannot change it.
-3. The old lists `POLICY_ADMIN_USERS`, `FUNNEL_ADMIN_USERS` and `TASKS_ADMIN_USERS`: each login is `admin` of that
+3. The roles and grants that you change on the Access page (see "Change roles in the UI").
+4. The old lists `POLICY_ADMIN_USERS`, `FUNNEL_ADMIN_USERS` and `TASKS_ADMIN_USERS`: each login is `admin` of that
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -128,10 +132,48 @@ An example file is in
 }
 ```
 
-- A custom role is a list of `feature.level`. `*.level` means every feature.
+- A custom role is a list of `feature.level`. `*.level` means every feature, but not `admin`. To give `admin`, write
+  `admin.view` or `admin.admin`.
 - A built-in role name cannot be redefined.
 - A `subject` is a tailnet login, written as in the old lists. The group subject `group:<name>` is reserved for OIDC
   (#102).
+
+### Change roles in the UI
+
+The Access page (`/admin`) shows all roles and grants. A user with `admin.admin` can change them there. The page is
+on when `ADMIN_DB` or `REDIS_URL` is set.
+
+The page shows two types of grant:
+
+- **file**: a grant from `ADMIN_USERS`, `ADMIN_CONFIG` or an old list. The page cannot change or remove it. Use these
+  grants as break-glass owners: if all grants on the page are removed, these users still have their roles.
+- **store**: a grant that is set on the page. node-control keeps it in `ADMIN_DB` or in Redis.
+
+The server checks these rules for each change:
+
+- You cannot change your own grants.
+- You can grant or remove a role only if you hold all its permissions.
+- You can create, change or delete a role only if you hold all its permissions, before and after the change.
+- You cannot change a built-in role or a role from `ADMIN_CONFIG`.
+- You cannot delete a role while a grant uses it.
+
+A change applies at once. Other instances that use the same Redis apply it in 1 second. You do not restart
+node-control. Each change goes into the change log, with the time and the user. The log keeps the 1000 newest
+entries. A user with `audit.view` sees it on the Access page and on the Activity page.
+
+To move the grants from the file to the UI:
+
+1. Open the Access page as an owner.
+2. Click **Import** and select your `ADMIN_CONFIG` file.
+3. Make sure that the grants show as **store**.
+4. Remove the grants from the file, but keep one owner as the break-glass owner.
+5. Restart node-control.
+
+CAUTION: Import replaces all stored roles and grants. The rules above also apply to the imported content.
+
+**Export** gives the stored roles and grants in the `ADMIN_CONFIG` format.
+
+NOTE: With no OIDC sign-in on the console, a `group:<name>` grant has no effect yet. Only tailnet logins match.
 
 ### No admin configured
 
@@ -306,7 +348,7 @@ state of all instances and groups in the account, but they cannot change them.
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -378,7 +420,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - `profile_name`: the label of the imported profile. The default is `tunnel`.
   - Unknown keys are an error.
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -391,7 +433,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - `node`: the tailnet name of the machine that runs the bridge, a lowercase DNS name. It is necessary when it is different from `name`. Otherwise, the stopped check, the online flag and the Nodes page match the bridge by name.
   - `intermittent`: `true` or `false`. The default is `false`. See "Intermittent bridges".
   - `hy2_port`: the UDP port of the Hysteria 2 inbound of the bridge (#110), 1-65535. Without it the bridge has no Hysteria 2. A discovered bridge publishes it in `/v1/info`.
-  - `tailnet_access`: `"off"` or `"all"`. The default is `"off"`. See "Tailnet access through a bridge". Only `enroll.json` can set it. A discovered bridge cannot give it to itself.
+  - `tailnet_access`: `"off"`, `"all"` or `"grants"`. The default is `"off"`. See "Tailnet access through a bridge" and "Tailnet grants". Only `enroll.json` and the console can set it. A discovered bridge cannot give it to itself.
 - `sni`, `short_id` and `public_key` must equal these values of the `reality-ingress` role: `reality_sni`, `reality_short_id` and the public half of `reality_private_key` (`xray x25519 -i <private>`). `port` must equal its `ingress_listen_port`.
 - `link_host` is the host of subscription URLs and one-time links. Phones fetch `https://<link_host>/sub/<secret>` and `/e/<token>`. Thus the name must resolve to a bridge whose front serves it and proxies to `:8081` of node-control, with a certificate for it. Prerequisite: before you enrol the first device, make DNS for `link_host` available, and a certificate that works on the bridge that it points at. The front of every bridge must be able to serve it, so you can fail over if you move the name to another bridge.
 - The old single-host file has `host`, `public_key`, `short_id`, `sni` and `port` at the top level, and no `ingresses`. It still loads as one bridge with the name `default` and `"uuids": "base"`, and uses `AGENT_TOKEN`. A file with both shapes is an error.
@@ -420,6 +462,87 @@ The headscale ACL decides which tailnet hosts answer. node-control makes one rul
 `GET /enroll/tailnet-acl` shows the rule and its status: `in_sync`, `out_of_sync`, `no_console` or `not_plain_json`. When no bridge grants access, the same `POST` removes the rule. The policy console must be active (`POLICY_DB`). Without it, add the rule to the policy yourself.
 
 > **WARNING:** The rule applies to every node with the source tag. Thus, all bridges with that tag can reach the destinations through their own SOCKS port. A client of a bridge with `"off"` still cannot reach them, because its agent blocks the tailnet.
+
+NOTE: `"all"` is deprecated. It stays supported in 0.x. Use `"grants"` for new bridges, and use "Convert to grants" for a bridge that has `"all"`.
+
+### Tailnet grants
+
+With `"tailnet_access": "grants"` (#139), a client of the bridge can reach only the tailnet targets that its device holds. A bridge in grants mode ignores `ENROLL_TAILNET_DST`.
+
+A **target** is a name for a set of ACL destinations. Write the targets once in `enroll.json`, at the top level:
+
+```json
+"tailnet_targets": [
+  {"name": "nas", "dst": ["tag:nas:445,22"]},
+  {"name": "printer", "dst": ["100.64.0.20:631"]}
+]
+```
+
+`dst` uses the headscale ACL syntax: a tag, a host or an address, then `:` and the ports. `*:*` is not accepted. There are at most 32 targets. You can also add targets on the bridge page of the console. A target from `enroll.json` cannot be changed in the console.
+
+A **grant** gives one subject one target on one bridge. The subject is one of these:
+
+- A device.
+- An owner. The grant applies to all devices of the owner, also to devices that the owner enrols later.
+- A group (`group:<name>`). node-control keeps the grant, but it gives no access until node-control knows the group of the device owner (OIDC enrolment, #102). The bridge page shows it as "not resolved".
+
+The bridge sees only credential uuids and opaque group ids. It never sees device names, owners or target names.
+
+#### Grant groups
+
+The credentials with the same set of targets form a **grant group**. Each group has the tag `tag:ingress-g-<8 hex>`. The 8 hex characters are a hash of the sorted target names, so the tag does not change and does not show the names.
+
+Each group has its own tailnet identity on the bridge: one more userspace tailscaled with its own SOCKS port, from `127.0.0.1:1056`. The ACL thus sees a different source for each group, and it is the real limit. The agent sends the tailnet addresses of the group's credentials to the outbound `via-tailnet-<group id>`. A bridge can serve at most 8 groups. The groups after the eighth get no tailnet access, and the console shows an error.
+
+The bridge page shows each group with its status:
+
+| Status | Meaning |
+|---|---|
+| `needs provisioning` | The bridge has no SOCKS instance for the group. Its credentials get no tailnet route (deny by default). |
+| `pending ACL` | The live policy does not have the rule of the group, or has a different rule. |
+| `ok` | The bridge has the instance, and the policy has the rule. |
+| `over the limit` | The bridge already serves 8 groups. |
+
+To give a new group access, do these steps:
+
+1. Give the grants on the Devices page.
+2. On the bridge page, read the tag of the new group.
+3. Make a pre-auth key with that tag. Add the tag to `tagOwners` with the same owners as `ENROLL_INGRESS_TAG`.
+4. Add the group to `socks_grant_groups` of the bridge host, with its key. See the `tailscale-userspace-socks` role.
+5. Run the playbook. The group status changes from `needs provisioning` after the next sync.
+6. On the bridge page, push "Apply through policy console".
+7. Confirm the change in the policy console.
+
+#### Generated ACL rules
+
+node-control makes one rule for each group: `accept`, source the group tag, destinations the union of the `dst` of its targets. It also makes one `tagOwners` entry for each group tag. This entry has the owners of `ENROLL_INGRESS_TAG`. node-control changes only the phase 1 rule and the rules whose source starts with `tag:ingress-g-`. It removes the rules of groups that no credential holds.
+
+`GET /enroll/tailnet-acl` shows the preview: the rules to add, change and remove (`changes`). `POST /enroll/tailnet-acl` sends all of them, with the phase 1 rule, as one policy change. Confirm or revert it in the policy console. The status `no_tag_owner` means that the policy has no `tagOwners` entry for `ENROLL_INGRESS_TAG`.
+
+#### Rights and audit
+
+To read the grants, a user needs `enroll.view`. To change them, a user needs `enroll.admin`. Each change goes to the audit log, with the actions `tailnet.mode`, `tailnet.target`, `tailnet.target_remove`, `tailnet.grant` and `tailnet.convert`.
+
+#### API
+
+| Request | Body | Effect |
+|---|---|---|
+| `GET /enroll/tailnet-grants` | | Targets, grants, and for each bridge the mode, the groups with their status, and the subjects that are not resolved. |
+| `POST /enroll/tailnet-grants/mode` | `{"bridge", "mode"}` | Sets `tailnet_access` of the bridge in the console. This value overrides `enroll.json`. |
+| `POST /enroll/tailnet-grants/targets` | `{"name", "dst"}` | Adds or changes a console target. |
+| `DELETE /enroll/tailnet-grants/targets/{name}` | `{}` | Removes a console target and its grants. |
+| `POST /enroll/tailnet-grants/subject` | `{"bridge", "kind", "subject", "targets"}` | Sets the targets of one subject on one bridge. `kind` is `device` (subject: the device id), `owner` or `group`. An empty list removes the grants. |
+| `POST /enroll/tailnet-grants/convert` | `{"bridge"}` | The one-time migration from `"all"`, see below. |
+
+The grants are not in the enrolment export. After a restore, no device has a grant until you give the grants again.
+
+#### Migration from `"all"`
+
+node-control does not change a bridge with `"all"` automatically. To move it to grants, do these steps:
+
+1. On the bridge page, push "Convert to grants". node-control makes the target `all` from `ENROLL_TAILNET_DST`. It gives the target to every active device on that bridge, and sets the bridge to `"grants"`. Thus the access does not change.
+2. Provision the new group and apply the ACL, as in "Grant groups".
+3. Make the grants smaller on the Devices page.
 
 ### Credentials per bridge (`uuids`)
 
@@ -514,7 +637,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -1120,7 +1243,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -1151,7 +1274,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -1346,7 +1469,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)

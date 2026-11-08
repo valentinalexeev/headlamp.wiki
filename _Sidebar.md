@@ -7,6 +7,7 @@
 **Guides**
 
 - [[0001-aws-exit-nodes-stop-by-scaling-the-group]]
+- [[0002-adopt-a-subset-of-tigerstyle]]
 - [[images]]
 - [[writing-manuals]]
 
@@ -29,13 +30,16 @@
 **Terraform modules**
 
 - [[terraform-control-host-aws]]
+- [[terraform-exit-node-vm-aws]]
 - [[terraform-exit-node-vm-cloudru]]
+- [[terraform-exit-node-vm-oci]]
 - [[terraform-exit-node-vm-openstack]]
 - [[terraform-exit-node-vm-selectel]]
 - [[terraform-exit-node-vm-yandex]]
 
 **Other**
 
+- [[charts-tailnet-connector]]
 - [[examples-compose-control]]
 - [[examples-private-repo]]
 

@@ -4,6 +4,39 @@ Notable changes, per [Keep a Changelog](https://keepachangelog.com). Versions fo
 
 ## Unreleased
 
+## 0.12.0 - 2026-11-08
+
+### Added
+
+- `make test-ansible-os IMAGE=<ubuntu-minimal|ubuntu-server|debian13>` runs each Ansible role in check mode and then for real in a throwaway systemd container, with a real headscale (#170). Each role README has a "Supported systems" part.
+- Each release publishes the Helm charts to `oci://ghcr.io/valentinalexeev/headlamp/charts`, with the release version (#158).
+- CI runs more checks on each PR: the tailscale and headscale pins (#150), the Ansible role tests, `make lint-go` for new Go code, `make vulncheck` and `make lint-config` (#160). A weekly workflow opens an issue when a newer tailscale or headscale is out.
+- Helm chart `charts/tailnet-connector` (#103): a subnet router for one Kubernetes cluster, so tailnet devices reach its Service and Pod ranges. One userspace tailscale replica joins with an ephemeral tagged key from a Secret, advertises `connector.routes`, and keeps its state in a Kubernetes Secret; its Role can touch only that Secret. headscale approves the routes through `autoApprovers.routes` for the connector tag. Optional, off by default: serve proxies (`funnel-sidecar` in serve mode, #117), one Deployment per node-control service. New image `tailnet-connector` (tailscale at `TAILSCALE_VERSION`, from the official static tarball); the chart `appVersion` is in `make check-tailscale-pins`. `make test-k8s-connector` runs helm lint and kubeconform; `make test-k8s-connector-e2e` runs it in kind against the pinned headscale.
+- node-control has an Access page (`/admin`) to change roles and grants in the console (#123). It is on when `ADMIN_DB` (SQLite) or `REDIS_URL` is set. Grants from `ADMIN_USERS`, `ADMIN_CONFIG` and the old lists still apply and are locked on the page, so they work as break-glass owners. Nobody can change their own grants or give more than they hold. Every change goes to a change log. Import and export use the `ADMIN_CONFIG` format. A new permission feature `admin` gates the page; only `owner` has it, and `*.level` does not include it.
+- Tailnet grants through a bridge, phase 2 (#139). A bridge with `"tailnet_access": "grants"` gives each device only the tailnet targets it holds. Targets are named sets of ACL destinations in `enroll.json` (`tailnet_targets`) or in the console. A grant goes to a device or to an owner (all their devices, also later ones); a `group:<name>` grant is stored but "not resolved" until OIDC groups are known (#102). Devices with the same targets form a grant group with its own tailnet identity on the bridge (`tag:ingress-g-<8 hex>`), so the headscale ACL is the real limit; at most 8 groups per bridge. A group has no tailnet route until the bridge has its SOCKS instance (deny by default). node-control generates one ACL rule and one `tagOwners` entry per group; `GET /enroll/tailnet-acl` shows the diff and `POST` applies it as one confirm-or-revert change. The bridge page has the mode selector (`off`, `all`, `grants`), the targets, the group status and the ACL preview; the Devices page has a Tailnet section with check boxes for device and owner grants. Changes need `enroll.admin` and go to the audit log. "Convert to grants" moves a bridge from `all` without a change in access. To provision a group: add it with its tag key to the new `socks_grant_groups` of the `tailscale-userspace-socks` and `reality-ingress` roles and run the playbook. The ingress agent accepts a group id as `tailnet` and routes it to `via-tailnet-<id>`. `make test-tailnet-access-e2e` also runs the grants matrix over VLESS and Hysteria 2.
+
+### Deprecated
+
+- `"tailnet_access": "all"` (#139). It keeps working in 0.x. Use `"grants"`, or "Convert to grants" on the bridge page.
+
+### Changed
+
+- CI: the gitleaks secret scan runs the official `ghcr.io/gitleaks/gitleaks` image, pinned by digest, and the Hysteria 2 e2e bridge takes xray from the official `ghcr.io/xtls/xray-core` image. Before, both downloaded release files from the GitHub release CDN, which gave HTTP 504 for hours and failed CI.
+- `control-host/aws` uses Ubuntu 26.04 Minimal by default (was Ubuntu 26.04 Server) (#171). New input `image_flavor`, default `minimal`. Set `server` to keep the old image. New input `ami_id` sets any other AMI. The instance ignores AMI changes, so a running host is not replaced.
+- CI runs on `ubuntu-26.04` runners.
+- The exit-node VM modules use Ubuntu 26.04 "resolute" by default where the cloud publishes an image (#164). Running VMs are not replaced. Each module keeps an input to pin the old image:
+  - `aws`: new input `ubuntu_series`, default `resolute-26.04` (was a fixed `noble-24.04`). New input `image_flavor`, default `minimal`: the module uses the Canonical Ubuntu Minimal AMI (fewer packages and services, no snapd). New input `ami_id` sets any other AMI. To keep the old image, set `ubuntu_series = "noble-24.04"` and `image_flavor = "server"`.
+  - `openstack` and `selectel`: `image_name` default is `Ubuntu 26.04 LTS 64-bit` (was `Ubuntu 22.04 LTS 64-bit`). To keep the old image, set `image_name = "Ubuntu 22.04 LTS 64-bit"`.
+  - `yandex`: new input `image_family`, default `ubuntu-2604-lts`. `image_id` is now optional and wins when set, so a stack that sets it keeps its image. The VM now ignores image changes, so a newer image does not replace it.
+  - `oci`: `ubuntu_version` default is `26.04 Minimal` (was `24.04`). New input `ubuntu_version_fallback`, default `24.04 Minimal`, is used when OCI has no image of `ubuntu_version`. To keep the old image, set `ubuntu_version = "24.04"`.
+  - `cloudru`: unchanged at `image_name = "ubuntu-22.04"`, because no public source confirms a 26.04 image in Cloud.ru Evolution.
+
+### Fixed
+
+- Ansible roles on minimal images (#170): `route-provisioner` installs `cron` (Ubuntu Minimal and Debian 13 have no `crontab`); `tailscale` installs `procps` for `sysctl`, starts `tailscaled` after the install, and its check mode no longer fails on a host without tailscale.
+- `make vulncheck` pins govulncheck v1.9.0. v1.1.4 stopped with a panic on Go 1.27 code (`unexpected expr: *ast.KeyValueExpr`), so the check failed on a clean machine.
+- `apps/exit-node/install.sh` rejected Ubuntu noble and resolute, because it had a fixed list of codenames (#164). It is now synced with the upstream Tailscale script, which asks the package server instead.
+
 ## 0.11.0 - 2026-11-07
 
 ### Added

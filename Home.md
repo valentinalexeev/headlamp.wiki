@@ -27,7 +27,7 @@ value is a placeholder (`example.com`, `<your-...>`). Run it from **your own pri
 The private repo vendors this repo as a git submodule (`vendor/headlamp`). It holds your Terraform root
 stacks, encrypted state, Ansible inventory, variables and vault, the config of your container host and route lists.
 
-**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
+**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
 bootstrap guide. [`examples/private-repo/`](examples-private-repo) is the skeleton to copy.
 
 ## Images and releases
@@ -38,6 +38,9 @@ ready to use, and none of them is the default:
 - **AWS:** `terraform/modules/control-host/aws` builds the host, and `examples/compose/control/` runs the central nodes on it.
 - **Any Docker host:** the same compose files, with the published images and your config mounted.
 - **Fly.io:** a `fly.toml` per app and an overlay deploy in `examples/private-repo/`. [`docs/images.md`](images) explains what each image does, how they fit together and what each needs from its host, and [`VERSIONING.md`](VERSIONING) covers tags and release rules.
+
+Each release also publishes the Helm chart [`charts/tailnet-connector`](charts-tailnet-connector) to
+`oci://ghcr.io/valentinalexeev/headlamp/charts`. The chart connects a Kubernetes cluster to the tailnet.
 
 ## Terraform state workflow
 
@@ -59,7 +62,16 @@ enforces the discipline:
 
 ## Development
 
-`make hooks` enables the commit hook; `make lint` runs shellcheck; `make test-tf-run` runs the
-state-wrapper tests. See `CLAUDE.md` for the rules about what may never be committed here.
+`make hooks` enables the commit hook. `make test-tf-run` runs the state-wrapper tests. CI runs these checks on each
+pull request, and you can run them before you push:
 
-Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.11.0/LICENSE).
+| Target | Check |
+|---|---|
+| `make lint` | shellcheck, warnings included |
+| `make lint-go` | golangci-lint on new and changed Go code ([ADR 0002](0002-adopt-a-subset-of-tigerstyle)) |
+| `make lint-go-report` | golangci-lint on all Go code, as warnings |
+| `make vulncheck` | govulncheck on each Go module |
+| `make lint-config` | actionlint, hadolint and kubeconform |
+| `make check-tailscale-pins`, `make check-headscale-pin` | the version pins agree with `TAILSCALE_VERSION` and `HEADSCALE_VERSION` | See `CLAUDE.md` for the rules about what may never be committed here.
+
+Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/LICENSE).

@@ -21,6 +21,12 @@ client --VLESS+Reality :443--> xray --direct--------------------> destination
 > The xray routing rule and the nftables backstop below are defence in depth. They do not replace the ACL.
 > A phone user must not be able to reach any tailnet service, even if both were wrong.
 
+## Supported systems
+
+The role uses `apt` and systemd. The OS matrix (`make test-ansible-os`, #170) tests it on Ubuntu 26.04 Server, Ubuntu 26.04 Minimal and Debian 13. The PR of #170 gives the result of each test.
+
+For a bridge VM, use Ubuntu 26.04 Minimal. It is the preferred image. Use Debian 13 only when the OS matrix shows a pass for all bridge roles on it.
+
 ## What it installs
 
 | Piece | Where |
@@ -149,6 +155,8 @@ before the agent has ever run.
 ## Tailnet access (`via-tailnet`)
 
 The base config has the outbound `via-tailnet`, a second name for the SOCKS port of `socks_listen` (#132). The agent uses it only for credentials with a tailnet grant, and only for tailnet addresses. node-control gives the grant per bridge (`"tailnet_access": "all"`). The headscale ACL for the tag of `socks_authkey` decides which hosts answer. The kernel backstop does not change, because xray dials only the loopback SOCKS port.
+
+For tailnet grants (#139), set `socks_grant_groups` to the same list as in the `tailscale-userspace-socks` role. The base config then has one outbound `via-tailnet-<group id>` for each entry. The first entry uses `127.0.0.1:<socks_grant_port_base>` (default `1056`), the next entry uses the next port. Only `id` of each entry is read here.
 
 ## Kernel backstop (nftables)
 
