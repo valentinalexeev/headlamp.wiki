@@ -30,6 +30,17 @@ Commits say which is which, using [Conventional Commits](https://www.conventiona
 `feat` needs at least a MINOR. `!` before the colon, or a `BREAKING CHANGE:` footer, needs a MAJOR. PR titles are checked
 because they usually become commit subjects.
 
+## New features before 1.0.0
+
+Before 1.0.0, a minor release must not change a running site that has no config changes. Thus:
+
+- A new feature that opens a port, changes an access rule or adds a protocol is off by default. The operator sets a
+  variable to turn it on.
+- If a default must change, the role or app stops early, also in check mode. The error message names the variable to
+  set and tells what each value does. The changelog entry and the upgrade notes name the variable.
+- `make check-feature-defaults` fails when an Ansible role default `<name>_enabled` is `true` and the role and
+  variable are not in `scripts/feature-defaults.allow`. Each line in that file needs such a preflight.
+
 ## Rules a release must meet
 
 `scripts/check-release.sh` enforces these when a tag is pushed, before anything is published:
@@ -41,6 +52,8 @@ because they usually become commit subjects.
   to an older line.
 - It bumps at least as much as the commits since the previous release need.
 - A milestone named after the version, if there is one, has no open issues.
+- [`UPGRADING.md`](UPGRADING) at that commit has a section for the version (`## X.Y.Z`). It lists what a site repo
+  must change, or says "No action required". Rename the `## Unreleased (X.Y.Z)` section in the release PR.
 
 A published version never changes. If a release is wrong, fix it in a new one: never move or delete its tag.
 
@@ -102,6 +115,16 @@ All work merges into `main` through pull requests. There is no other long-lived 
 2. Tag the merge commit on `main` and push the tag: `git tag vX.Y.Z <commit> && git push origin vX.Y.Z`.
 
 A hotfix is a normal fix on a `hotfix/` branch, followed at once by a PATCH release.
+
+Before you tag, run `make release-preflight` on the release commit. It does these checks:
+
+- It runs each Ansible role in check mode in a systemd container.
+- It builds each image in `.github/components.json`.
+- It builds each app that has an overlay in `examples/private-repo/fly/<app>/`, with the overlay on top. Then it starts
+  each `[processes]` command of the `fly.toml` of that release, and of the previous release.
+
+If a process command of the previous release fails, a site overlay breaks on upgrade. Write the change in the
+changelog, then set `ALLOW_PROCESS_CHANGE=1`. `REF=vX.Y.Z` checks an older tree with the checks of today.
 
 CI checks the rules, tags the images and creates the GitHub release. To see whether a tag would pass before pushing it, tag
 locally and run `scripts/check-release.sh vX.Y.Z`.

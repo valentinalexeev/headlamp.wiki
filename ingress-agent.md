@@ -83,7 +83,7 @@ the agent removes expired entries and applies the config again.
 | `XRAY_API` | `127.0.0.1:10085` (xray stats API, must be enabled in the base config) |
 | `INGRESS_DIRECT_GEOIP` | empty. Comma-separated geodata list names; in `auto` mode, destinations on them leave from this host |
 | `INGRESS_DIRECT_GEOSITE` | empty. Same, for geosite lists |
-| `INGRESS_NAME` | unset. Short label of this bridge, `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.12.0/apps/ingress-agent/[a-z0-9-]{0,30}[a-z0-9])?$`. Needed for `/v1/info` |
+| `INGRESS_NAME` | unset. Short label of this bridge, `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/apps/ingress-agent/[a-z0-9-]{0,30}[a-z0-9])?$`. Needed for `/v1/info` |
 | `INGRESS_HOST` | unset. Public DNS name of the bridge (lowercase, no scheme, port or path). Needed for `/v1/info` |
 | `INGRESS_PORT` | `443`. Public port, 1-65535 |
 | `INGRESS_SNI` | `INGRESS_HOST`. Reality server name, same format as the host |

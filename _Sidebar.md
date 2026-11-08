@@ -39,6 +39,7 @@
 
 **Other**
 
+- [[UPGRADING]]
 - [[charts-tailnet-connector]]
 - [[examples-compose-control]]
 - [[examples-private-repo]]
