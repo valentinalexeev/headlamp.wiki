@@ -38,7 +38,7 @@ Fly.io, `fly.toml`).
 | `TAILSCALE_AUTH_KEY` | Secret. The pre-auth key for the tailnet identity of this app. The tags come from the key, not from the client. |
 | `TAILNET_HOSTNAME` | The name on the tailnet. The default is `node-control`. |
 | `TSNET_VERBOSE` | `1` forwards the logs of the embedded tailscale node (a large quantity of log lines). By default, the app logs only messages for users, such as the login URL. At start, the app waits up to 60 s for the node to join the tailnet. If the node cannot join (bad auth key, control server not reachable), the app exits with a non-zero code. |
-| `REDIS_URL` | Secret (never in a plain config file such as `fly.toml`). The plain `redis://` URL of the shared Redis on a private network. When it is set, the tailscale state is in Redis, not in a file (see "Tailscale state"). When it is not set, the state is in a file under `/var/lib/tailscale`, as before. |
+| `REDIS_URL` | Secret (never in a plain config file such as `fly.toml`). The plain `redis://` URL of the shared Redis on a private network. **Percent-encode the password** if it has `/`, `?`, `#` or `@` (#217). A base64 password often has `/`, and then the URL does not parse: `python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$PW"`. Or make the password with `openssl rand -hex 32`, which has none of these. When it is set, the tailscale state is in Redis, not in a file (see "Tailscale state"). When it is not set, the state is in a file under `/var/lib/tailscale`, as before. |
 | `REDIS_KEY` | Optional hash key for the state. The default is `<FLY_APP_NAME or TAILNET_HOSTNAME>:tsnet` (for example `node-control:tsnet`; Fly.io sets `FLY_APP_NAME`). It must have the form `<app>:<name>` and must not contain `* ? [ \`. |
 | `NODE_CONTROL_STATE_KEY` | Secret. 32 random bytes, base64 (`openssl rand -base64 32`). It encrypts the Redis state (AES-256-GCM). It is required with `REDIS_URL` unless `STATE_ALLOW_PLAINTEXT=1`. Without `REDIS_URL`, the app ignores it and logs a warning. |
 | `STATE_ALLOW_PLAINTEXT` | `1` keeps the Redis state unencrypted. This is an explicit opt-out. We do not recommend it, because the state holds node private keys. |
@@ -66,7 +66,8 @@ Fly.io, `fly.toml`).
 | `OCI_USER_OCID`, `OCI_TENANCY_OCID`, `OCI_FINGERPRINT`, `OCI_PRIVATE_KEY`, `OCI_REGION`, `OCI_COMPARTMENT_ID` | The OCI credentials, and the default region and compartment. |
 | `SELECTEL_ACCOUNT_ID`, `SELECTEL_PROJECT_ID`, `SELECTEL_USER`, `SELECTEL_PASSWORD`, `SELECTEL_REGION`, `SELECTEL_AUTH_URL` | The service user, the default region and the optional auth URL of the default OpenStack cloud (Selectel). |
 | `OPENSTACK_CLOUDS` | Optional. Other OpenStack-compatible clouds, as `NAME=https://<keystone>/v3`, comma separated. `NAME` is upper case. The credentials of each cloud are `NAME_ACCOUNT_ID`, `NAME_PROJECT_ID`, `NAME_USER`, `NAME_PASSWORD` and `NAME_REGION`. Only this variable sets where these credentials go, so `nodes.json` cannot send them to a different URL. |
-| `AWS_REGION`, `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_EC2`, `AWS_ENDPOINT_URL_AUTO_SCALING` | The default region for EC2 nodes, and the standard AWS credential chain. Use an instance or task role if possible, so that no key is necessary. The endpoint override is optional. See "AWS permissions". |
+| `AWS_REGION` | The region of the `aws` nodes that do not set `"aws": {"region": ...}`. **Required off EC2.** On an EC2 host, the host's own region from IMDSv2 is the default (#220). Then node-control in a container on a bridge network needs the IMDS hop limit 2 (`control-host/aws` `metadata_hop_limit`). |
+| `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_EC2`, `AWS_ENDPOINT_URL_AUTO_SCALING` | The standard AWS credential chain. Use an instance or task role if possible, so that no key is necessary. The endpoint override is optional. See "AWS permissions". |
 | `FLY_API_TOKEN` | The app-scoped deploy token for the controlled Fly app or apps. |
 | `ADMIN_CONFIG` | Optional. The path of the admin roles file (see "Admin roles"). A file that does not parse, has an unknown field or names an unknown role stops the start. |
 | `ADMIN_USERS` | Optional. Comma-separated tailnet logins that get the `owner` role. |
@@ -117,7 +118,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.14.0/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -348,7 +349,7 @@ state of all instances and groups in the account, but they cannot change them.
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.14.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -420,7 +421,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - `profile_name`: the label of the imported profile. The default is `tunnel`.
   - Unknown keys are an error.
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.14.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -637,7 +638,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.14.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -898,7 +899,12 @@ With self-enrolment, people of your organisation add their own devices after the
 - a relay device, the same as a device that an operator enrols, with the owner `oidc:<subject>`;
 - a one-time headscale pre-auth key for a regular tailnet client, for a headscale user of that person only.
 
-Set `OIDC_ISSUER` to turn it on. It needs the enrolment store (`ENROLL_DB` or `ENROLL_REDIS=1`) and the headscale API.
+Set `OIDC_ISSUER` to turn it on. It needs:
+
+- the enrolment store (`ENROLL_DB` or `ENROLL_REDIS=1`) and the headscale API;
+- **at least one bridge in `ENROLL_CONFIG`** (#219). Without one, node-control stops at start with
+  `ENROLL_CONFIG: at least one bridge is required`. So a site with only a control host and exit nodes cannot use `/me`
+  until it runs a bridge (an ingress relay). The relay device of each enrolment needs it.
 
 ### Environment
 
@@ -1243,7 +1249,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.14.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -1274,7 +1280,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.14.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -1469,7 +1475,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.14.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)

@@ -9,7 +9,47 @@ To upgrade more than one release, do the sections in order, from the oldest to t
 Each release has a section here before its tag (see [VERSIONING.md](VERSIONING)). A release with no site action
 says "No action required".
 
-## 0.13.0
+## 0.14.0
+
+### Action required
+
+No action required. The old site files and modules keep working.
+
+- **Recommended: stop copying the site scripts** (#194). Replace the targets of your site `Makefile` with
+  `include vendor/headlamp/mk/site.mk` and your values, as in `examples/private-repo/Makefile`. Replace your copy of
+  `fly/deploy.sh` with the wrapper in `examples/private-repo/fly/deploy.sh`, or delete it and use `make deploy-<app>`.
+  Then a release that moves a path or adds a build arg needs no change in your site repo.
+
+  Check: `make help` lists the headlamp targets, and `make verify` passes.
+- **Recommended for AWS exit nodes** (#213): set `state_parameter_name` (for example `/headlamp/<node>/tailscaled`)
+  and `tailscale_version` on each `exit-node-vm/aws` module. Then a node-control stop and start keeps the same node.
+  The deploying identity needs the IAM actions of `authkey_secret_arn` (role, profile, `iam:PassRole`). The first
+  start after the change registers once more: delete the old node in headscale after it
+  (`headscale nodes delete -i <old id>`).
+
+  Check: after a stop and start, `headscale nodes list` shows the same id and name, and no `<name>-1`.
+- **AWS: a secret made in the same stack** (#222). If your root stack makes the auth key secret in the same apply as
+  `exit-node-vm/aws`, set `authkey_from_secret = true`. Without it, the plan fails with "Invalid count argument".
+
+  Check: `terraform plan` of the stack has no "Invalid count argument".
+
+- **Bridge on OpenStack or Selectel** (#235): no action for existing exit nodes. For a new bridge, see the
+  `exit-node-vm/openstack` README, "Bridge node". The `selectel` wrapper passes the new inputs through.
+
+### Defaults that changed
+
+- `control-host/aws` and `exit-node-vm/aws` (with `tags`) now tag the root volume and the network interface (#225).
+  `terraform plan` shows these tag changes in place. A deployer policy with `aws:RequestTag` conditions: see the
+  control-host README, "Deploying identity with tag conditions".
+
+### Defaults that changed
+
+- `make ansible-site` and `make bump-tailscale-version` (from `mk/site.mk`) skip the nodes that do not answer within
+  `PROBE_TIMEOUT` seconds (default 15), and list them as pending (#199). `make ansible-site` exits 2 when a node is
+  pending. Add `.fleet-pending` to your `.gitignore`.
+- `make deploy-headscale` now takes a volume snapshot before the deploy, and stops when the snapshot fails (#197). The
+  deploying Fly token needs to create snapshots. For a deploy with no snapshot, set `NO_SNAPSHOT=1`.
+
 
 ### Action required
 

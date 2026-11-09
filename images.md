@@ -2,7 +2,7 @@
 
 CI publishes six images to `ghcr.io/valentinalexeev/headlamp/<image>`. A few more parts run directly on hosts. Together they make up a self-hosted tailnet: a control server, exit nodes, an admin console and optional public ingress. This page says what each image does, where it runs and what it needs from you.
 
-For tags and release rules, see [`VERSIONING.md`](VERSIONING). The list CI builds from is [`.github/components.json`](https://github.com/valentinalexeev/headlamp/blob/v0.13.0/.github/components.json).
+For tags and release rules, see [`VERSIONING.md`](VERSIONING). The list CI builds from is [`.github/components.json`](https://github.com/valentinalexeev/headlamp/blob/v0.14.0/.github/components.json).
 
 ## The whole picture
 
@@ -134,7 +134,7 @@ Pin the digest as well as the version.
 
 Two things do not use the published images yet:
 
-- `fly/deploy.sh` in [`examples/private-repo/`](examples-private-repo) still builds from source, with your files laid over the app directory. That keeps working.
+- `make deploy-<app>` (`scripts/deploy-fly.sh`, used by [`examples/private-repo/`](examples-private-repo)) still builds from source, with your files laid over the app directory. That keeps working.
 - The `task-runner` Ansible role builds the browser image on each node, or loads a `podman save` archive for nodes that cannot reach a registry. Set `task_runner_base_image` for the first, or `task_runner_image_archive` for the second.
 
 All images are `linux/amd64` for now.
