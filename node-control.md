@@ -47,6 +47,7 @@ Fly.io, `fly.toml`).
 | `ENROLL_ALLOWED_HOSTS` | Optional for the core. **Required** by the policy module (`POLICY_DB`) and the tasks module (on when `REDIS_URL`, `NODE_CONTROL_STATE_KEY` and `TASKS_RUNNER_TOKEN` are set). Comma-separated Host values that the admin listener accepts. Any other value gets 400. Set it to block DNS rebinding. `*` allows any host (those two modules refuse it). `*.example.com` allows any host that ends in `.example.com` (list `example.com` too for the bare name), as in the Python app. |
 | `ENROLL_DB` | The path of the SQLite database. It enables enrolment. Put it on the state volume: `/var/lib/tailscale/enroll.db`. |
 | `ENROLL_REDIS` | `1` keeps the enrolment data in Redis, not in SQLite, so no volume is necessary (see "Enrolment in Redis"). It turns on enrolment, like `ENROLL_DB`. It needs `REDIS_URL`, `NODE_CONTROL_STATE_KEY`, `ENROLL_CONFIG` and `ENROLL_SECRET_KEY`. The app then does not use `ENROLL_DB`. |
+| `HEALTH_LISTEN` | Optional, `host:port`, for example `:9001` (#196). Serves only `GET /healthz` on this plain TCP address: `200 {"status":"ok"}` while the embedded tailscale node is `Running`, else `503` with the state. For a platform health check, such as the `[checks]` section of `fly.toml`. The admin app stays on the tailnet only. |
 | `ENROLL_PUBLIC_LISTEN` | Optional, `host:port`, for example `:8081`. With enrolment on, the public enrolment pages (`/e/`, `/sub/`, `/me`, `/oidc/*`) are also served on this plain TCP address, not only on the tailnet port 8081. Use it when a TLS edge on the same host (for example the Caddy of `examples/compose/control`) serves `link_host`, so people can enrol before they have any tunnel. The admin app stays on the tailnet only. Do not publish this port on the host: only the edge may reach it. |
 | `ENROLL_REDIS_KEY` | The key prefix of the enrolment data, `<app>:<name>`. The default is `<app>:enroll`. |
 | `ENROLL_IMPORT_FROM` | With `ENROLL_REDIS=1`: the path of an old enrolment SQLite file. The app copies it into Redis one time, when Redis holds no enrolment data. The app opens the file read-only and does not change it. |
@@ -119,7 +120,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.15.3/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.16.0/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -350,7 +351,7 @@ state of all instances and groups in the account, but they cannot change them.
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.15.3/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.16.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -373,9 +374,23 @@ The file is optional. Files from the Python version continue to work. Start from
 
 ## API
 
-`GET /` (Overview) · `GET /nodes` (page) · `GET /activity` (page) · `GET /nodes.json` · `GET /status` · `GET /nodes/{id}/status` · `POST /nodes/{id}/start` · `POST /nodes/{id}/stop` · `GET /tailnet/status` · `GET /healthz`.
+- Pages: `GET /` (Overview) · `GET /nodes` · `GET /activity` · `GET /fleet`.
+- Nodes: `GET /nodes.json` · `GET /status` · `GET /nodes/{id}/status` · `POST /nodes/{id}/start` · `POST /nodes/{id}/stop`.
+- Other: `GET /fleet.json` · `GET /tailnet/status` · `GET /healthz`.
 
 With `ENROLL_DB` or `ENROLL_REDIS=1`, these are also available: the `/enroll` admin pages and API on `:80`, and the public `/e/<token>` and `/sub/<secret>` on `:8081`.
+
+### Fleet (#195)
+
+`GET /fleet.json` (Overview view permission) is one read-only report of the versions and the state of every part:
+
+- `node_control`, `headscale` (from headscale's `/version`, no API key), `tailscale_pin` (the tailscale.com module of node-control, which the image build checks against `TAILSCALE_VERSION`).
+- `nodes`: every tailnet node with its tailscale version. `status` compares it with the pin: `current`, `older`, `newer` or `unknown`. node-control reads the version from its own tailnet node (`Hostinfo.IPNVersion` through WhoIs). Nothing is sent to the nodes.
+- `bridges`: every bridge with its agent and xray version, as the agent last reported them in `/v1/info` (`info_at`), and its sync state. An agent before 0.16.0 reports no version.
+- `funnel`: the build version of the funnel ingress from its last state report. `stale` is true when that report is older than 90 s.
+- `problems`: what needs action. Examples: a part that does not answer, or an active bridge that is offline or out of sync. Also a funnel ingress that does not report or reports errors. Also a server (tagged node) on a tailscale older than the pin. A person's device on an older tailscale is not a problem: it updates itself. `notes`: worth a look, not a failure.
+
+The Fleet page (`/fleet`, in the configure group) shows the same report. `scripts/fleet-check.sh` prints it as a table and exits 1 when `problems` is not empty (`make fleet-check` in a site repo).
 
 Start and stop are idempotent. A provider failure shows as `error` on that node only.
 
@@ -423,7 +438,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - `clients`: the apps that the self-service app picker shows, in this order (#241). See "Client apps and profile formats". Without it, the picker shows all apps of the catalog, without store links. The old single-host file also accepts it.
   - Unknown keys are an error.
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.15.3/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.16.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -444,6 +459,12 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
 ### Intermittent bridges
 
 `"intermittent": true` is for a bridge that you expect to come and go. While its agent is `unreachable`, Attention shows an info item in place of a critical one. Its row on the Nodes page has no At risk state, and the lamp does not count it. Every other sync failure (`unauthorized`, `rejected`, `conflict`, `error`) stays critical, because a reachable agent that refuses credentials is a real problem.
+
+**Bridge path self-test (#196).** The agent of each bridge checks every minute that a request through its exit node
+gets an answer (`GET /v1/egress`, see the ingress-agent README). When it fails, Attention shows a critical item
+"`<bridge>` cannot reach the internet through its exit node", with the error. Clients of such a bridge connect and get
+no reply, though the bridge is in sync. `GET /enroll/ingresses` has the result of each bridge in `egress`. An agent
+before 0.15.2 has no self-test, and node-control then shows nothing for it.
 
 > **WARNING:** Mark a bridge as intermittent only if you accept this risk for it. `unreachable` over the tailnet does not prove that the bridge no longer serves clients. Its tailnet connection can be down while its front still accepts connections. Revocations and extensions that you make during that time are then not in effect on it. A revoked device can continue to work there until the agent answers again.
 
@@ -640,7 +661,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.15.3/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.16.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -776,16 +797,19 @@ Differences from the Python app that this replaced:
 
 node-control makes profiles and import links for the apps of a fixed catalog (#241):
 
-| `id` | App | Profile format | Platforms |
-|---|---|---|---|
-| `sing-box` | sing-box | `sing-box` | `ios`, `macos`, `android` |
-| `karing` | Karing | `sing-box` | `ios`, `macos`, `android`, `windows`, `linux` |
-| `clash` | Clash Mi | `clash` | `ios`, `macos`, `android`, `windows` |
-| `shadowrocket` | Shadowrocket | `uri` | `ios`, `macos` |
-| `stash` | Stash | `stash` | `ios`, `macos` |
+| `id` | App | Profile format | Platforms | App Store id | Android package |
+|---|---|---|---|---|---|
+| `sing-box` | sing-box (iOS: "sing-box MT") | `sing-box` | `ios`, `macos`, `android` | `6785326793` | `io.nekohasekai.sfa` (on Google Play) |
+| `karing` | Karing | `sing-box` | `ios`, `macos`, `android`, `windows`, `linux` | `6472431552` | `com.nebula.karing` |
+| `clash` | Clash Mi | `clash` | `ios`, `macos`, `android`, `windows` | `6744321968` | `com.nebula.clashmi` |
+| `shadowrocket` | Shadowrocket | `uri` | `ios`, `macos` | `932747118` | |
+| `stash` | Stash | `stash` | `ios`, `macos` | `1596063349` | |
+| `happ` | Happ | `uri` | `ios`, `macos`, `android`, `windows`, `linux` | `6504287215` | `com.happproxy` (on Google Play) |
 
 - The `id` is also the `client` value of a device that an operator makes.
-- The one-time link of a `karing`, `clash`, `shadowrocket` or `stash` device opens a page with a button, because these apps open only from a tap. The one-time link of a `sing-box` device redirects at once.
+- The App Store id is for the app page on iPhone (#271) and for the default iOS store link. The sing-box documentation links the iOS app "sing-box MT". For Happ it is the global listing.
+- The Android package is for the app check on Android (#271). Only sing-box and Happ are on Google Play. Thus only they have a default Android store link.
+- The one-time link of a `karing`, `clash`, `shadowrocket`, `stash` or `happ` device opens a page with a button. These apps open only from a tap. The one-time link of a `sing-box` device redirects at once.
 - `https://<link_host>/sub/<secret>` serves the format of the device's `client`. This did not change.
 - `https://<link_host>/sub/<secret>/<format>` serves the profile in one format, for every device. Each import link of the app picker uses this form. Thus one device can go into each app, also into more than one app.
 
@@ -804,12 +828,23 @@ The `clients` key of `enroll.json` selects the apps of the app picker and gives 
 "clients": [
   {"id": "karing", "install": {"ios": "https://apps.example.com/karing", "android": "https://store.example.com/karing"}},
   {"id": "shadowrocket", "install": {"ios": "https://apps.example.com/shadowrocket"}},
-  {"id": "clash"}
+  {"id": "clash"},
+  {"id": "happ", "install": {"ios": "https://apps.example.com/happ", "android": "https://store.example.com/happ"}}
 ]
 ```
 
+Happ (#278) is an xray-core app. Its import link is `happ://add/<subscription URL>`, with the URL as it is (not
+encoded).
+
+Happ reads both kinds of link of the `uri` format: VLESS Reality with `flow=xtls-rprx-vision`, and Hysteria 2
+with `obfs=salamander`. The Hysteria 2 links need an xray-core with the Hysteria 2 outbound and the Salamander mask
+(`finalmask`). The bridges use the same core (26.10 or later). On an older Happ, only the VLESS links work. Happ names
+the subscription after the link host, because its link has no name.
+
 - `id` is required. It must be an `id` of the catalog, and each `id` can occur one time only.
-- `install` is optional. Its keys are platforms (`ios`, `android`, `macos`, `windows`, `linux`). Its values are `https` URLs of the store page of the app, 500 characters or fewer.
+- `install` is optional. Its keys are platforms (`ios`, `android`, `macos`, `windows`, `linux`). Its values are `https` URLs of the store page of the app, 500 characters or fewer. Without an `ios` link, the iOS link is `https://apps.apple.com/app/id<App Store id>`.
+- `app_store_id` is optional: a string of 1 to 12 digits. It replaces the App Store id of the catalog, for example when an app gets a new listing.
+- `android_package` is optional: an Android application id, for example `com.example.app`. It replaces the Android package of the catalog. A replaced package gets no default Google Play link. Give its store link in `install`.
 - An empty list is an error. To show all apps, remove the key.
 - Which apps your people can get depends on the app stores that they can use. Keep the list and the store links in your private repo.
 
@@ -998,10 +1033,38 @@ A person who enrolled before 0.15.2 keeps the user that node-control recorded. T
 
 - The page finds the platform from the User-Agent of the browser and shows only the apps for that platform. **Show all apps** shows all of them. An iPad that asks for desktop pages shows as a Mac. Each app of the catalog for iOS also runs on a Mac.
 - A web page cannot find which apps are installed. Thus each button has the store link of `install` for that platform, when `enroll.json` gives one.
-- Each button is the import link of the app, with the subscription URL of the app's format (`/sub/<secret>/<format>`).
+- Each button is the import link of the app, with the subscription URL of the app's format (`/sub/<secret>/<format>`). On an iPhone, a button of an app with an App Store id opens the app page of that app (next section). Under the button, **Open without the check** is the import link itself.
 - **Add the profile by hand** shows the subscription URL of each format.
 
 > **CAUTION:** The app picker shows the subscription URLs each time the person opens it. Anyone with such a URL can use the device. The page is only for the signed-in owner of the device, and it is never cached.
+
+### App page on iPhone
+
+A web page cannot find which apps are installed. Safari can, for one app on each page, with the Smart App Banner (#271). `/me/devices/{id}/app/{app}` uses it:
+
+- The page has `<meta name="apple-itunes-app" content="app-id=<App Store id>, app-argument=<import link>">`.
+- In Safari, the bar at the top of the page shows **Open** when the app is installed, and **Get** or **View** when it is not. **Open** starts the app and gives it the import link.
+- The page also has an **Open in &lt;app&gt;** button with the same import link, and a **Get &lt;app&gt;** link. Use them in other browsers, and when the bar is closed.
+- The page is only for an active device of the signed-in person. The app must be one that the site offers, with an App Store id. Other requests get 404.
+
+Only Safari on iPhone and iPad shows the bar. The in-app browser of a messenger does not. Thus send the invitation link, and tell people to open it in Safari. Safari on an iPad asks for desktop pages by default and shows as a Mac. Thus an iPad gets the import links of the Mac, without the app page.
+
+> **CAUTION:** Make sure that each app opens the import link from **Open** before you tell people to use the bar. The device test of #243 includes this check. If an app does not open the link, people can use the button.
+
+### App check on Android
+
+On Android, each picker button of an app with an Android package is an `intent://` link (#271), for example:
+
+```
+intent://install-config?url=<subscription URL>&name=tunnel#Intent;scheme=karing;package=com.nebula.karing;S.browser_fallback_url=<fallback>;end
+```
+
+- If the app is installed, Chrome opens only that app, with the import link.
+- If the app is not installed, Chrome opens the fallback. The fallback is the `android` link of `install`. Without one, it is the Google Play page of an app on Google Play. Else it is the picker again, with a note that the app is not installed.
+- Chrome, Edge, Samsung Internet and Chrome Custom Tabs use these links. Most messengers open links in Chrome Custom Tabs.
+- Under each button, **Open without the check** is the import link itself, for browsers that do not use `intent://` links.
+
+No edge change is necessary: the links use the paths of the picker.
 
 ### Invitations
 
@@ -1360,7 +1423,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.15.3/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.16.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -1391,7 +1454,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.15.3/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.16.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -1586,7 +1649,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.15.3/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.16.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)

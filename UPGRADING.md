@@ -9,6 +9,28 @@ To upgrade more than one release, do the sections in order, from the oldest to t
 Each release has a section here before its tag (see [VERSIONING.md](VERSIONING)). A release with no site action
 says "No action required".
 
+## 0.16.0
+
+### Action required
+
+- **Each front that serves `link_host`** (#271): copy the new `enroll-paths.caddy` (`examples/compose/control`:
+  `caddy/enroll-paths.caddy`, then `docker compose up -d edge`), or run the `reality-ingress` role on each bridge. It
+  has the app page `/me/devices/<id>/app/<app>`. Until then, the app picker buttons on an iPhone answer 404. **Open without the check** under each button still works.
+
+  Check: on an iPhone, open the app picker of a device in Safari, select an app, and make sure that the app page
+  opens.
+
+### Optional
+
+- **Health checks** (#196): run the `ingress-agent` role on each bridge for the bridge self-test (on by default; set
+  `ingress_egress_socks: ""` to turn it off). Take the new `fly.toml` of the exit node and node-control for their Fly
+  checks: `fly checks list -a <app>` shows them after the deploy. After an upgrade, run
+  `NODE_CONTROL_URL=http://<node-control> scripts/smoke-test.sh` from a tailnet node of an operator.
+- **Fleet versions** (#195): run the `ingress-agent` role on each bridge and deploy the new funnel-ingress image, so
+  that they report their versions. Then `make fleet-check` (or `make verify`) in the site repo, or the Fleet page of
+  node-control, shows the version and state of every part. Its login needs the Overview view permission. A bridge
+  agent or funnel ingress before 0.16.0 shows "unknown" and is not a failure.
+
 ## 0.15.3
 
 No action required. The fix of #270 is in node-control only: deploy the new image.

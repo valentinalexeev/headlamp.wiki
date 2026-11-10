@@ -42,5 +42,6 @@
 - [[UPGRADING]]
 - [[charts-tailnet-connector]]
 - [[examples-compose-control]]
+- [[examples-compose-control-backup]]
 - [[examples-private-repo]]
 
