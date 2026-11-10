@@ -9,6 +9,10 @@ To upgrade more than one release, do the sections in order, from the oldest to t
 Each release has a section here before its tag (see [VERSIONING.md](VERSIONING)). A release with no site action
 says "No action required".
 
+## 0.15.3
+
+No action required. The fix of #270 is in node-control only: deploy the new image.
+
 ## 0.15.2
 
 ### Action required
