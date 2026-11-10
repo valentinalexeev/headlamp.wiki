@@ -4,6 +4,20 @@ Notable changes, per [Keep a Changelog](https://keepachangelog.com). Versions fo
 
 ## Unreleased
 
+## 0.15.2 - 2026-11-10
+
+### Fixed
+
+- The example policy `examples/compose/control/config/acl.json` now has the rules that a bridge needs, with tests (#259): `tag:ingress` to its exit node, to `autogroup:internet` and to `tag:node-control:8081`, and `tag:node-control` to `tag:ingress:9000`. Before, a bridge that followed the example could not reach the internet through its exit node: its clients connected and got no reply. The `tailscale-userspace-socks` role now sends one request through the SOCKS port after it selects the exit node, and fails with the cause when the request fails (`socks_egress_check`, default `true`). `make test-bridge-policy-e2e` checks the rules on a real headscale.
+- The public enrolment paths are in one file, `enroll-paths.caddy` (#260). The `reality-ingress` front and the edge of `examples/compose/control` import it. Before, each kept its own list, and a site that had copied the example Caddyfile before 0.15.0 had no `/i/*` and `/sub/<secret>/<format>`: these links answered 404. A node-control test fails when the file and the public routes differ, and `make lint` fails when the compose copy differs from the role's file.
+- `examples/compose/control`: `scripts/policy-apply.sh` applies a changed `config/acl.json` safely (#261). It checks the file in the running headscale against the live users and nodes (without the `tests` block), stops on a failure, then loads the policy with `SIGHUP`. It makes a new container when the bind mount still shows an old file, and restarts headscale when only a `tests` entry blocks the `SIGHUP` load. `--check-only` runs only the check. The README ("Change the policy") explains the traps: `docker compose up -d` does not load a changed policy, a new file can stay invisible to the container, and a policy that passes CI can stop headscale at its next restart. `make test-policy-apply-e2e` checks it.
+- node-control self-enrolment: `/me` no longer makes a second headscale user for a person who already has one (#253). Before, a person who had logged in through the OIDC login of headscale got a second user `oidc-<hash>` with the same email, and headscale did not start again when the policy named the person by email. Now the first device reuses, in this order: the user with the provider ID `<OIDC_ISSUER>/<subject>`, the user `oidc-<hash>`, or the one user with the person's email when the ID token says `email_verified: true`. More than one user with that email: node-control refuses the device and says why. The OIDC database gets an `email_verified` column at start.
+- node-control console: the Devices table, the tailnet grants and People show the email of a self-enrolled owner, not `oidc:<subject>` (#257). `GET /enroll/devices` gives `owner_email` for such owners. The identifier is in the cell title, and a long owner no longer widens the table. The invitation form no longer asks for a device name: the device is named after the part of the email before the `@`. The API still takes `device_name`.
+
+### Security
+
+- ingress-agent: xray no longer looks up client destinations with the resolver of the bridge network. `IPOnDemand` routing resolves every domain that a client goes to (also the sniffed TLS/HTTP name). Before, xray had no `dns` section, so it used the system resolver of the bridge host, and the bridge network saw every name that `exit` and `auto` clients used. A poisoned answer could also send a name to the wrong outbound. The agent now writes a `dns` section (tag `dns-internal`) and sends its queries through `via-exit`. The servers are `INGRESS_EXIT_DNS` (role variable `ingress_exit_dns`; default `https://1.1.1.1/dns-query`, `https://1.0.0.1/dns-query`). Only names on the direct geosite lists use the system resolver. A `dns` section in the base config is replaced. Clients of mode `direct` now get their addresses from these servers too, so their lookups fail while the exit node is down.
+
 ## 0.15.1 - 2026-11-09
 
 ### Fixed

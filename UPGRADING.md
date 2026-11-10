@@ -9,6 +9,25 @@ To upgrade more than one release, do the sections in order, from the oldest to t
 Each release has a section here before its tag (see [VERSIONING.md](VERSIONING)). A release with no site action
 says "No action required".
 
+## 0.15.2
+
+### Action required
+
+- **Control host with `ENROLL_DOMAIN`** (`examples/compose/control`, #260): copy the new `caddy/Caddyfile` and
+  `caddy/enroll-paths.caddy`, and the new `compose.yaml` (it mounts the second file). Then run
+  `docker compose up -d edge`. If you changed your Caddyfile, replace its `@public` list with `import
+  enroll-paths.caddy` and the 2 `handle` blocks of the example. Check: `curl -s -o /dev/null -w '%{http_code}'
+  https://<ENROLL_DOMAIN>/me` gives `200`.
+- **Bridges** (`reality-ingress` role): run the role. It now writes `enroll-paths.caddy` next to the Caddyfile. The
+  front serves the same paths as before.
+- **Bridges** (`ingress-agent` role): run the role on each bridge. The new agent sends the DNS lookups of xray
+  through the exit node. Check: `jq '.dns, .routing.rules[0]' /etc/xray/config.json` shows tag `dns-internal` and a
+  rule that sends it to `via-exit`. To use other resolvers, set `ingress_exit_dns` (IP addresses only).
+- **headscale policy, sites with bridges** (#259): make sure that the policy has the bridge rules of the example
+  `examples/compose/control/config/acl.json`, mainly `tag:ingress` to `autogroup:internet:*`. The
+  `tailscale-userspace-socks` role now fails when traffic does not get through the exit node. Add the rules before
+  you run it, or set `socks_egress_check: false` for that run.
+
 ## 0.15.1
 
 ### Optional
