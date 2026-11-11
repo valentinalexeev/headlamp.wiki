@@ -120,7 +120,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.16.1/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -351,7 +351,7 @@ state of all instances and groups in the account, but they cannot change them.
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.16.1/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -438,7 +438,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - `clients`: the apps that the self-service app picker shows, in this order (#241). See "Client apps and profile formats". Without it, the picker shows all apps of the catalog, without store links. The old single-host file also accepts it.
   - Unknown keys are an error.
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.16.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -661,7 +661,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.16.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -805,11 +805,12 @@ node-control makes profiles and import links for the apps of a fixed catalog (#2
 | `shadowrocket` | Shadowrocket | `uri` | `ios`, `macos` | `932747118` | |
 | `stash` | Stash | `stash` | `ios`, `macos` | `1596063349` | |
 | `happ` | Happ | `uri` | `ios`, `macos`, `android`, `windows`, `linux` | `6504287215` | `com.happproxy` (on Google Play) |
+| `throne` | Throne | `uri` | `android`, `windows`, `macos`, `linux` | | `com.nb4a.throne` |
 
 - The `id` is also the `client` value of a device that an operator makes.
 - The App Store id is for the app page on iPhone (#271) and for the default iOS store link. The sing-box documentation links the iOS app "sing-box MT". For Happ it is the global listing.
 - The Android package is for the app check on Android (#271). Only sing-box and Happ are on Google Play. Thus only they have a default Android store link.
-- The one-time link of a `karing`, `clash`, `shadowrocket`, `stash` or `happ` device opens a page with a button. These apps open only from a tap. The one-time link of a `sing-box` device redirects at once.
+- The one-time link of a `karing`, `clash`, `shadowrocket`, `stash`, `happ` or `throne` device opens a page with a button. These apps open only from a tap. The one-time link of a `sing-box` device redirects at once.
 - `https://<link_host>/sub/<secret>` serves the format of the device's `client`. This did not change.
 - `https://<link_host>/sub/<secret>/<format>` serves the profile in one format, for every device. Each import link of the app picker uses this form. Thus one device can go into each app, also into more than one app.
 
@@ -841,12 +842,40 @@ with `obfs=salamander`. The Hysteria 2 links need an xray-core with the Hysteria
 (`finalmask`). The bridges use the same core (26.10 or later). On an older Happ, only the VLESS links work. Happ names
 the subscription after the link host, because its link has no name.
 
+Throne (#295) is a sing-box client for Windows, macOS, Linux and Android. It has no iOS app, so the picker does not
+show it on an iPhone. Its import link is `throne://addsub/<Base64>`: the standard Base64 of
+`<subscription URL>#<profile_name>`. Throne asks before it adds the subscription.
+
+- Throne for Android is on GitHub only, not on Google Play. Give its download link in `install.android`. Without it,
+  the Android app check sends a person without Throne back to the picker with a "not installed" note.
+- On macOS, the Throne download has no Apple developer signature. The person must allow it in the system settings
+  before it opens.
+- On Windows and Linux, the installer and the `.deb` and `.rpm` packages register `throne://`. A ZIP copy does not.
+  Its user must turn on **Register throne:// links at startup** in its settings, or copy the subscription URL and
+  paste it into Throne.
+
 - `id` is required. It must be an `id` of the catalog, and each `id` can occur one time only.
 - `install` is optional. Its keys are platforms (`ios`, `android`, `macos`, `windows`, `linux`). Its values are `https` URLs of the store page of the app, 500 characters or fewer. Without an `ios` link, the iOS link is `https://apps.apple.com/app/id<App Store id>`.
 - `app_store_id` is optional: a string of 1 to 12 digits. It replaces the App Store id of the catalog, for example when an app gets a new listing.
 - `android_package` is optional: an Android application id, for example `com.example.app`. It replaces the Android package of the catalog. A replaced package gets no default Google Play link. Give its store link in `install`.
 - An empty list is an error. To show all apps, remove the key.
 - Which apps your people can get depends on the app stores that they can use. Keep the list and the store links in your private repo.
+
+## The Devices page tree
+
+The Devices page (#287) shows one tree. Each row of the first level is one of these:
+
+- A person who enrolled themselves through the identity provider. The row shows the email, the state, and the last sign-in. It has **Lock** or **Unlock**, and **Invite device**.
+- An owner that an operator typed when they enrolled a device. The row has no lock: the owner is only a label.
+- "Invited, not signed in yet": the waiting invitations for emails that have no person yet.
+
+Open a row to see its devices and its invitations. A device row has the same columns and actions as before (**New link**, **Extend**, **Revoke**, **Delete**). An invitation row shows its state, its end date and who made it, with **Withdraw** while it waits.
+
+- A closed row shows its counts: devices, how many need attention, and waiting invitations.
+- The filters (**Active**, **Expiring soon**, **Never used**, **Revoked**, **All**) apply to the devices. A waiting invitation shows under **Active** and **All**. A used, expired or withdrawn invitation shows only under **All**.
+- The search box finds people, owners, device names and invitation emails, and opens the rows that it finds.
+- The open rows are in the URL (`?open=`). A reload and the refresh keep them.
+- Without self-enrolment, the tree has only the owners and their devices.
 
 ## Console shell
 
@@ -1076,12 +1105,13 @@ An invitation lets one person add one device. It is bound to one email address (
 
 To invite a person, do these steps:
 
-1. On the Devices page, go to the **Invitations** section.
+1. On the Devices page, go to the **Invite a person** form. For a person who is already in the tree, select **Invite device** on their row: the form gets their email.
 2. Type the email address of the person.
-3. Optional: type a device name. The default is `Invited device`.
-4. Optional: type the number of days that the invitation is valid, 1 to 90. The default is 7.
-5. Select **Invite**. The section shows the link `https://<link_host>/i/<token>` one time only.
-6. Send the link to the person.
+3. Optional: type the number of days that the invitation is valid, 1 to 90. The default is 7.
+4. Select **Invite**. The form shows the link `https://<link_host>/i/<token>` one time only.
+5. Send the link to the person.
+
+The invitation shows in the tree: under the person, or under "Invited, not signed in yet" until the person signs in. **Withdraw** on its row cancels a waiting invitation.
 
 Then this occurs:
 
@@ -1111,7 +1141,7 @@ API:
 
 ### Locks
 
-On the Devices page, the **People** section lists the people who enrolled themselves. **Lock** does these steps at once:
+On the Devices page, each person who enrolled themselves is one row of the tree (see "The Devices page tree"). **Lock** on that row does these steps at once:
 
 1. It refuses new sign-ins and ends the person's sessions.
 2. It revokes all relay devices of the person and pushes the change to every bridge.
@@ -1124,7 +1154,7 @@ The app also checks each person again at the identity provider, every `OIDC_RECH
 - The identity provider refuses the refresh token, for example because it disabled the person.
 - The groups claim no longer has an allowed group.
 
-If the identity provider does not answer, the app locks nobody. The People section shows the failed check, and the app tries again. If the identity provider gives no refresh token, the app cannot do this check. Then only a lock in the console removes access.
+If the identity provider does not answer, the app locks nobody. The person's row shows the failed check, and the app tries again. If the identity provider gives no refresh token, the app cannot do this check. Then only a lock in the console removes access.
 
 API: `GET /enroll/people`, `POST /enroll/people/{subject}/lock` (body `{"reason": "..."}`, optional) and `POST /enroll/people/{subject}/unlock`. Lock and unlock need `enroll.admin`.
 
@@ -1427,7 +1457,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.16.1/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -1458,7 +1488,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.16.1/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -1653,7 +1683,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.16.1/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)
