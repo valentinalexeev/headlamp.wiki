@@ -8,6 +8,7 @@
 
 - [[0001-aws-exit-nodes-stop-by-scaling-the-group]]
 - [[0002-adopt-a-subset-of-tigerstyle]]
+- [[dns]]
 - [[images]]
 - [[writing-manuals]]
 

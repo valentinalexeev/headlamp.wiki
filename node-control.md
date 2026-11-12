@@ -31,6 +31,12 @@ can reach headscale. Use the compose files in `examples/compose/control/` on AWS
 Put secrets in the secret store of your platform (on Fly.io, Fly secrets). Put plain settings in the environment (on
 Fly.io, `fly.toml`).
 
+At start, node-control logs one `credential fingerprint` line for each secret variable that is set (#302). The line
+gives the name, the length and the first 8 hex digits of the SHA-256. It holds no part of the value. Compare it with
+the same fingerprint of the value in your secret store, to see whether the value arrived unchanged. With Docker
+Compose, write secret values in single quotes in an `env_file` (see `examples/compose/control/README.md`). Compose
+expands `$` in a value without quotes.
+
 | variable | purpose |
 |---|---|
 | `HEADSCALE_LOGIN_SERVER` | The headscale URL. It is the control server of the embedded node and the base of the node API. |
@@ -47,6 +53,7 @@ Fly.io, `fly.toml`).
 | `ENROLL_ALLOWED_HOSTS` | Optional for the core. **Required** by the policy module (`POLICY_DB`) and the tasks module (on when `REDIS_URL`, `NODE_CONTROL_STATE_KEY` and `TASKS_RUNNER_TOKEN` are set). Comma-separated Host values that the admin listener accepts. Any other value gets 400. Set it to block DNS rebinding. `*` allows any host (those two modules refuse it). `*.example.com` allows any host that ends in `.example.com` (list `example.com` too for the bare name), as in the Python app. |
 | `ENROLL_DB` | The path of the SQLite database. It enables enrolment. Put it on the state volume: `/var/lib/tailscale/enroll.db`. |
 | `ENROLL_REDIS` | `1` keeps the enrolment data in Redis, not in SQLite, so no volume is necessary (see "Enrolment in Redis"). It turns on enrolment, like `ENROLL_DB`. It needs `REDIS_URL`, `NODE_CONTROL_STATE_KEY`, `ENROLL_CONFIG` and `ENROLL_SECRET_KEY`. The app then does not use `ENROLL_DB`. |
+| `COMPAT_STRICT` | `true` or `false`. The default is `false` (#300). With `true`, node-control refuses a component whose interface version is outside its compatibility matrix. It sends no credentials to such an ingress agent, and answers `409` to such a funnel ingress. Such a task runner gets no task. With `false`, it only warns: on the Fleet page, in Attention and in `fleet-check.sh`. A component that reports no interface version (before 0.18.0) is never refused. See "Compatibility" under "Fleet". |
 | `HEALTH_LISTEN` | Optional, `host:port`, for example `:9001` (#196). Serves only `GET /healthz` on this plain TCP address: `200 {"status":"ok"}` while the embedded tailscale node is `Running`, else `503` with the state. For a platform health check, such as the `[checks]` section of `fly.toml`. The admin app stays on the tailnet only. |
 | `ENROLL_PUBLIC_LISTEN` | Optional, `host:port`, for example `:8081`. With enrolment on, the public enrolment pages (`/e/`, `/sub/`, `/me`, `/oidc/*`) are also served on this plain TCP address, not only on the tailnet port 8081. Use it when a TLS edge on the same host (for example the Caddy of `examples/compose/control`) serves `link_host`, so people can enrol before they have any tunnel. The admin app stays on the tailnet only. Do not publish this port on the host: only the edge may reach it. |
 | `ENROLL_REDIS_KEY` | The key prefix of the enrolment data, `<app>:<name>`. The default is `<app>:enroll`. |
@@ -120,7 +127,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -351,7 +358,7 @@ state of all instances and groups in the account, but they cannot change them.
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -391,6 +398,20 @@ With `ENROLL_DB` or `ENROLL_REDIS=1`, these are also available: the `/enroll` ad
 - `problems`: what needs action. Examples: a part that does not answer, or an active bridge that is offline or out of sync. Also a funnel ingress that does not report or reports errors. Also a server (tagged node) on a tailscale older than the pin. A person's device on an older tailscale is not a problem: it updates itself. `notes`: worth a look, not a failure.
 
 The Fleet page (`/fleet`, in the configure group) shows the same report. `scripts/fleet-check.sh` prints it as a table and exits 1 when `problems` is not empty (`make fleet-check` in a site repo).
+
+**Compatibility (#300).** node-control compares the interface version that each component reports with its own
+compatibility matrix (see VERSIONING.md, "Interface versions and the compatibility matrix"):
+
+- Each active discovered bridge, the funnel ingress and each task runner gets `compat` in `/fleet.json`. Its `state`
+  is `ok`, `incompatible` or `unknown`, with `reported`, `accepted` and a `hint`.
+- `runners` lists the task runners that answered a health check, with their `compat`.
+- An `incompatible` part is a problem and an Attention item, with the action to take. It is "Waiting", or
+  "At risk" with `COMPAT_STRICT=true`.
+- An `unknown` part (a component before 0.18.0) is a note.
+- `compat_strict` says whether `COMPAT_STRICT` is on.
+
+A component that did not change in a release does not need to be redeployed. The check tells you when the mix that you
+run no longer works together.
 
 Start and stop are idempotent. A provider failure shows as `error` on that node only.
 
@@ -437,8 +458,9 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - `profile_name`: the label of the imported profile. The default is `tunnel`.
   - `clients`: the apps that the self-service app picker shows, in this order (#241). See "Client apps and profile formats". Without it, the picker shows all apps of the catalog, without store links. The old single-host file also accepts it.
   - Unknown keys are an error.
+  - `urltest`: optional. How a device profile chooses between bridges (#313). See "Bridge selection in device profiles".
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -452,9 +474,53 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - `intermittent`: `true` or `false`. The default is `false`. See "Intermittent bridges".
   - `hy2_port`: the UDP port of the Hysteria 2 inbound of the bridge (#110), 1-65535. Without it the bridge has no Hysteria 2. A discovered bridge publishes it in `/v1/info`.
   - `tailnet_access`: `"off"`, `"all"` or `"grants"`. The default is `"off"`. See "Tailnet access through a bridge" and "Tailnet grants". Only `enroll.json` and the console can set it. A discovered bridge cannot give it to itself.
+  - `group`: a neutral label, with the same pattern as `name` (#313). See "Bridge selection in device profiles".
 - `sni`, `short_id` and `public_key` must equal these values of the `reality-ingress` role: `reality_sni`, `reality_short_id` and the public half of `reality_private_key` (`xray x25519 -i <private>`). `port` must equal its `ingress_listen_port`.
 - `link_host` is the host of subscription URLs and one-time links. Phones fetch `https://<link_host>/sub/<secret>` and `/e/<token>`. Thus the name must resolve to a bridge whose front serves it and proxies to `:8081` of node-control, with a certificate for it. Prerequisite: before you enrol the first device, make DNS for `link_host` available, and a certificate that works on the bridge that it points at. The front of every bridge must be able to serve it, so you can fail over if you move the name to another bridge.
 - The old single-host file has `host`, `public_key`, `short_id`, `sni` and `port` at the top level, and no `ingresses`. It still loads as one bridge with the name `default` and `"uuids": "base"`, and uses `AGENT_TOKEN`. A file with both shapes is an error.
+
+### Bridge selection in device profiles
+
+With more than one bridge, a device profile has one test group (sing-box `urltest`, Clash `url-test`) for each mode.
+The app tests every bridge of the group and uses the fastest one. Without the options below, the profile is the same
+as in earlier releases.
+
+The optional top-level `urltest` object tunes the test (#313):
+
+| Key | Value | Default |
+|---|---|---|
+| `tolerance` | The latency difference in ms that makes the app move to a faster bridge, 0 to 1000. 0: always the fastest. | 50 |
+| `interval` | How often the app tests the bridges, a duration in whole seconds from `30s` to `24h`, for example `"5m"`. | `"3m"` |
+| `url` | The http(s) URL that the app tests each bridge with. | `https://www.gstatic.com/generate_204` |
+| `strategy` | Clash and mihomo only: `"round-robin"` or `"consistent-hashing"`. Each group of bridges becomes a `load-balance` group with that strategy. | none: `url-test` |
+
+sing-box has no load-balance strategy. Its profile always uses `urltest`, and ignores `strategy`.
+
+With `group` on bridges, the profile has one test group for each group of bridges, in each mode, and one top-level
+group over these groups. The app picks the fastest group, and in it the fastest bridge. A bridge without `group` is in
+the group `default`. The groups are in the order of their first bridge.
+
+```json
+{
+  "link_host": "link.example.invalid",
+  "urltest": {"tolerance": 80, "interval": "2m"},
+  "ingresses": [
+    {"name": "ingress-1", "group": "group-a", "host": "ingress-1.example.invalid", "...": "..."},
+    {"name": "ingress-2", "group": "group-a", "host": "ingress-2.example.invalid", "...": "..."},
+    {"name": "ingress-3", "group": "group-b", "host": "ingress-3.example.invalid", "...": "..."}
+  ]
+}
+```
+
+Things to know:
+
+- The app tests the bridges again at each `interval`. It does not follow a move to another network at once.
+- Only new connections move to a new bridge. A connection that is open stays on its bridge.
+- The bridge decides where the traffic of the direct lists leaves: from the bridge itself, not from the device.
+- A change applies to a device at its next subscription update. A bad value stays on a device for that time, and so
+  does the fix. Test a change on one device first.
+- There is no per-device choice of a group. A person can still select one outbound by hand in the app.
+- `make test-profile-clients` checks the profile goldens with the real sing-box and mihomo, on docker.
 
 ### Intermittent bridges
 
@@ -484,6 +550,8 @@ The headscale ACL decides which tailnet hosts answer. node-control makes one rul
 4. Confirm the change in the policy console. If you do not confirm it, the console reverts it at the deadline.
 
 `GET /enroll/tailnet-acl` shows the rule and its status: `in_sync`, `out_of_sync`, `no_console` or `not_plain_json`. When no bridge grants access, the same `POST` removes the rule. The policy console must be active (`POLICY_DB`). Without it, add the rule to the policy yourself.
+
+A client reaches a tailnet service by its name only when the tailnet DNS module is on. See "Tailnet DNS module".
 
 > **WARNING:** The rule applies to every node with the source tag. Thus, all bridges with that tag can reach the destinations through their own SOCKS port. A client of a bridge with `"off"` still cannot reach them, because its agent blocks the tailnet.
 
@@ -661,7 +729,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -1029,6 +1097,8 @@ Set `OIDC_ISSUER` to turn it on. It needs:
 | `OIDC_KEY_MINUTES` | The lifetime of the tailnet key, 5 to 1440 minutes. The default is 60. |
 | `OIDC_RECHECK_MINUTES` | How often each person is checked again at the identity provider, 5 to 1440 minutes. The default is 60. |
 | `OIDC_SESSION_MINUTES` | The browser session, 5 to 1440 minutes. The default is 480. |
+| `OIDC_EXTEND_WINDOW_DAYS` | Self-extend (#301): a person can extend their own device on `/me` in the last N days before it expires, 0 to 365. The default is 0: off. |
+| `OIDC_EXTEND_GRACE_DAYS` | Self-extend: also up to N days after the expiry, 0 to 365. The default is 0. |
 | `OIDC_INVITE_ONLY` | `true` or `false`. The default is `false`. With `true`, a person can add a device only with an invitation: `/me` has no "Add a device" form, and node-control refuses the form with 403. With `false`, the form stays, as before. Invitations work with both values. |
 | `OIDC_INVITE_REQUIRE_VERIFIED` | `true` or `false`. The default is `true`: an invitation makes a device only when the ID token has `email_verified` set to `true`. Set `false` only when your identity provider does not send the claim and people cannot change the email of their account. See "Invitations". |
 | `ENROLL_CLIENT_ICON_DIR` | Optional. A directory with the app icons of the app picker: `<id>.svg`, `<id>.png` or `<id>.webp` for each `id` of the catalog, 64 KiB or less for each file. node-control reads the files at start and ignores other files. Without an icon, the button shows the first letter of the app. This repository has no app icons, because they are the marks of their makers. Keep the icons in your private repo and lay them over the app. |
@@ -1042,6 +1112,23 @@ Set `OIDC_ISSUER` to turn it on. It needs:
 5. The person selects the button of the installed app. The app opens and adds the profile.
 
 The page lists the person's devices. For each active device, **Add to an app** opens the app picker again. The person can revoke an own device. The front of the link host must proxy `/me`, `/me/*`, `/oidc/*` and `/i/*` to `:8081` of node-control, as it does for `/e/` and `/sub/`. A bridge front with another name can serve these pages too: `/me`, `/oidc/login` and `/i/<token>` send the browser to `link_host`, where the sign-in runs (#270). The redirect URL at the identity provider and the cookies of the sign-in are on `link_host` only.
+
+### Extend a device
+
+With `OIDC_EXTEND_WINDOW_DAYS` set, a person can extend an own device on `/me` (#301). The **Extend** button shows in
+the last `OIDC_EXTEND_WINDOW_DAYS` days before the expiry, and up to `OIDC_EXTEND_GRACE_DAYS` days after it. It never
+shows for a revoked device.
+
+- The new expiry is the time of the extend plus `OIDC_DEVICE_DAYS`. It is not added to the old expiry.
+- The device keeps its id, UUIDs and subscription URL. The app keeps working after its next profile update. The
+  person does not import a new profile.
+- node-control asks the identity provider about the person first, as the re-check does. A person that is no longer in
+  `OIDC_ALLOWED_GROUPS`, or that the identity provider refuses, gets 403 and is locked. If node-control cannot reach
+  the identity provider, the extend gets 503 and nobody is locked.
+- Outside the window, the request gets 409.
+- The Activity page shows `device.self_extend` with the device name and the new expiry.
+
+The front of the link host must also proxy `/me/devices/<id>/extend`. The shared `enroll-paths.caddy` allows it.
 
 ### The headscale user of a person
 
@@ -1344,6 +1431,149 @@ Give users `http://node-control/serve/ca.crt`. Each device must trust it once (t
 | `GET /serve/ca.crt` | none | The CA certificate |
 | `POST /serve/v1/cert` | a node with `tag:serve` | Sign the node's CSR for the name of its service |
 
+## Tailnet DNS module (optional)
+
+The tailnet DNS module (#286) makes node-control the resolver of the tailnet names. `docs/dns.md` tells how all
+parts of headlamp use DNS. A bridge client with a tailnet
+grant can then open a tailnet service by its name, not only by its tailnet address. Tailnet devices also get the
+names that you add here.
+
+### Why bridges need it
+
+The xray of a bridge resolves each name before it applies the routing rules. It uses public resolvers through the
+exit node. A public resolver does not know a MagicDNS name or a headscale `dns.extra_records` name. For a name with
+split DNS, it gives the public address. The tailnet rule of the client then does not match, and the connection fails.
+
+### What node-control answers
+
+node-control answers on port 53 of its tailnet address. Serve uses the same listener. A query goes to these sources, in
+this order. The first source that has the name, or the zone of the name, gives the answer:
+
+1. The records that you add with the API below.
+2. The headscale `dns.extra_records`. node-control reads them from its own netmap.
+3. The serve zone (see "Serve module").
+4. The MagicDNS names of the nodes, `<given name>.<base_domain>`. node-control reads the nodes from the headscale API.
+
+An answer contains only tailnet addresses (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`). node-control refuses each other
+name. It never sends a query to another resolver.
+
+A record points to one of these targets:
+
+- `addresses`: one to 8 fixed tailnet addresses.
+- `node`: the given name of one headscale node. The answer follows the addresses of that node.
+- `tag`: a tag, for example `tag:llm-proxy`. The answer gives the addresses of the online nodes with that tag.
+
+A record name must have two labels or more. It must not be under the MagicDNS `base_domain`, and it must not be in the
+serve zone. A wildcard is not possible. The module keeps 256 records or fewer.
+
+### How a bridge uses it
+
+node-control sends the resolver to each bridge with `tailnet_access` `all` or `grants`, with the credentials. The
+resolver is the address of node-control and the list of names: each record name, each `extra_records` name, the serve
+zone and the MagicDNS `base_domain`. The agent adds node-control as the first DNS server of xray, for these names only.
+xray then gets a tailnet address. The tailnet rule of a granted client sends the connection to the tailnet. See
+"What it writes into the xray config" in the ingress-agent README. A bridge with `tailnet_access` `off` gets no
+resolver.
+
+NOTE: The DNS of xray is the same for all clients of a bridge. A client without a grant also gets the tailnet address
+of a name in the list. The block rule of the agent then stops its connection. Before #286, that client got the public
+address of the name.
+
+### Environment
+
+| Variable | Meaning |
+|---|---|
+| `TAILNET_DNS_DB` | The path of the SQLite database. It turns the module on. Put it on the state volume. |
+| `TAILNET_DNS_REDIS` | `1` keeps the records in the shared Redis of `REDIS_URL` and turns the module on. No volume is necessary. Do not set it together with `TAILNET_DNS_DB`. `REDIS_URL` alone does not turn the module on. |
+| `TAILNET_DNS_EXTRA_RECORDS_FILE` | Optional. The absolute path of the headscale `dns.extra_records_path` file. node-control writes its records into it (see "Give tailnet devices the records"). The name must end in `.json`, and its directory must exist. |
+| `TAILNET_DNS_REDIS_KEY` | The key prefix in Redis. The default is `<FLY_APP_NAME or TAILNET_HOSTNAME>:dns`. The records are in the hash `<prefix>:records`, and the audit log is in the list `<prefix>:audit`. |
+| `TAILNET_DNS_REFRESH` | How often the answers follow the nodes and the netmap. The default is `15s`. The range is `2s` to `10m`. |
+| `TAILNET_DNS_LISTEN` | `off` turns off the DNS listener (for tests). |
+| `SERVE_ZONE` | Optional. The module adds the serve zone to the names of a bridge, and refuses a record in it. |
+| `SERVE_BASE_DOMAIN` | Optional. The module uses it when the netmap does not give the MagicDNS `base_domain`. |
+
+The module needs a policy that gives `dns.admin` to a user. Without it, node-control does not start.
+
+### Set up the module
+
+1. Set `TAILNET_DNS_DB`, or set `TAILNET_DNS_REDIS=1` with `REDIS_URL`. Then restart node-control.
+2. In the headscale policy, let the bridges reach node-control on TCP port 53. Use the bridge tag
+   (`ENROLL_INGRESS_TAG`) and the tag or the address of node-control. For example, add
+   `{"action": "accept", "src": ["tag:ingress"], "dst": ["tag:node-control:53"]}`. The tags of the grant groups need
+   no rule, because the lookups use the tailscaled of the exit node.
+3. Send `GET /dns/state`. Make sure that `listening` is `true` and that `bridge` has a `server`.
+4. Wait for the next sync of the bridges (5 minutes or less), or change a device to start a sync.
+
+WARNING: Without the policy rule of step 2, xray cannot resolve the names in the list. A lookup of these names fails,
+and the names never go to the public resolvers.
+
+### Give tailnet devices the records
+
+headscale has no API for DNS. node-control can give its records to headscale in two ways.
+
+#### The records file
+
+This is the recommended way. Use it when node-control and headscale share a directory, for example on the compose
+stack. Then node-control writes its records into the file of `dns.extra_records_path`. When the file changes,
+headscale reads it again and sends the records to all tailnet devices. Each device then resolves the names itself,
+also when node-control stops. To set it up, do these steps:
+
+1. Create the file with an empty list, for example `printf '[]\n' > /srv/headlamp/data/dns/extra-records.json`.
+2. Mount its directory into headscale (read only) and into node-control (read and write).
+3. In `headscale.yaml`, set `dns.extra_records_path` to the path of the file in headscale.
+4. Set `TAILNET_DNS_EXTRA_RECORDS_FILE` to the path of the file in node-control.
+5. Restart headscale and node-control.
+
+**CAUTION:** headscale does not start when the file does not exist. Do step 1 before step 3.
+
+**CAUTION:** Mount the directory, not the file. node-control replaces the file with a new file. A mount of the file
+keeps the old file, and headscale does not see the change.
+
+**CAUTION:** node-control writes the full file. It removes all other records from it. Put static records in
+`dns.extra_records` of `headscale.yaml`.
+
+node-control writes one record for each name and address, with the type `A` or `AAAA`. It writes the file only when
+the records change. A failed refresh does not change the file. `GET /dns/state` shows `extra_records_file`, the time
+of the last write and the last error.
+
+NOTE: The resolver of a tailnet device gives one address of each type for a name. With a `tag` target, a device
+thus gets one node, and node-control gives all of them. When that node goes offline, it leaves the file at the next
+refresh. A name with no online node leaves the file, and the device then gets the public answer of the name, if
+there is one.
+
+#### Split DNS
+
+Use it when node-control and headscale do not share a directory, for example on Fly.io. Then
+`GET /dns/state` shows a `split` line for each record. Add the lines to `headscale.yaml`, and restart headscale:
+
+```yaml
+dns:
+  nameservers:
+    split:
+      proxy.example.com:
+        - 100.64.0.1
+```
+
+With split DNS, devices send these names to node-control. When node-control stops, the names do not resolve.
+
+### API
+
+| Route | Permission | What it does |
+|---|---|---|
+| `GET /dns/state` | `dns.view` | The server, the base domain, the serve zone, each record with its current answer, the `extra_records` names, the records file and its last write, the `split` lines (without the records file), the resolver for bridges and the last error |
+| `POST /dns/records` | `dns.admin` | Add a record. The body is `{"name", "addresses" or "node" or "tag", "note"}`. |
+| `PUT /dns/records/{name}` | `dns.admin` | Change the target or the note of a record. A record has no rename. |
+| `DELETE /dns/records/{name}` | `dns.admin` | Remove a record |
+
+Example:
+
+```sh
+curl -X POST http://node-control/dns/records -H 'Content-Type: application/json' \
+  -d '{"name": "llm-proxy.example.com", "tag": "tag:llm-proxy"}'
+```
+
+The Activity page records each change.
+
 ## Tasks module (optional)
 
 The module gives scheduled checks that drive a browser script on one of your nodes, with retries, alerts and observability. A task names a script, a node (or a set of tags), a schedule and what to do with the result.
@@ -1457,7 +1687,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -1488,7 +1718,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -1683,7 +1913,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)

@@ -21,6 +21,11 @@ base file. It restarts xray when the set changes.
   that have an outbound in the base config.
   Duplicate UUIDs in one push give `422`. The agent drops entries that already expired first. Then an empty
   list gives `409`, unless the request has `?confirm_empty=true`.
+  The body can also have `"tailnet_dns": {"server": "tcp://<tailnet ipv4>:<port>", "domains": [...]}` (#286). node-control
+  sends it to a bridge with tailnet access. `server` must be a tailnet IPv4 address. Each entry of `domains` is
+  `full:<name>` or `domain:<name>`, 1,024 entries or fewer. Another value gives `422`. A push without the key removes
+  the resolver. The agent keeps the resolver in `tailnet-dns.json`, next to `credentials.json`.
+
   The status is `503` if xray rejects the generated config. In that case, the old config, the old set and the running xray do not change.
 - `GET /v1/stats` -> `{"<opaque-id>":{"up":<bytes>,"down":<bytes>}}`. The opaque id is the first 8
   hex chars of `SHA-256(<uuid>)`. The operator side computes the same value from the `auto`
@@ -58,6 +63,14 @@ The agent starts from the base file (`XRAY_BASE_CONFIG`). The base file must con
   `dns-internal`, and a routing rule sends these queries to `via-exit`. Thus the resolver of the bridge network does
   not see the names that clients go to. Only names on `INGRESS_DIRECT_GEOSITE` use the system resolver (server
   `localhost` with `skipFallback`), because their traffic leaves from this host.
+
+  With a tailnet resolver from node-control (#286), the first server is node-control on the tailnet, for the names in
+  `domains` only. It has `skipFallback` and `finalQuery`: the names go to node-control only, and other names never go
+  to it. `expectedIPs` accepts only tailnet addresses. The `dns-internal` rule sends the query to `via-exit`. The
+  tailscaled of the exit node sends a tailnet address over the tailnet.
+
+  The name then resolves to a tailnet address. Rule 0 below sends the traffic of a granted client to the tailnet. The
+  block rule stops the traffic of other clients.
 
   **CAUTION:** Clients of mode `direct` also get their addresses from the exit DNS servers. When the exit node is
   not available, their lookups fail.
@@ -103,7 +116,7 @@ the agent removes expired entries and applies the config again.
 | `INGRESS_EGRESS_SOCKS` | empty: no self-test. `host:port` of the SOCKS port of the exit node (the `socks_listen` of `reality-ingress`, `127.0.0.1:1055`). The role sets it by default (#196) |
 | `INGRESS_EGRESS_URL` | empty: `https://www.gstatic.com/generate_204`. The `https` URL of the self-test. The agent sends one `HEAD` request a minute |
 | `INGRESS_EXIT_DNS` | empty: `https://1.1.1.1/dns-query,https://1.0.0.1/dns-query`. Comma-separated resolvers for the lookups of xray, through `via-exit`. Each is `https://<ipv4>/<path>` or `tcp://<ipv4>[:port]`. A name is not accepted, because its lookup leaves through the local network |
-| `INGRESS_NAME` | unset. Short label of this bridge, `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.17.0/apps/ingress-agent/[a-z0-9-]{0,30}[a-z0-9])?$`. Needed for `/v1/info` |
+| `INGRESS_NAME` | unset. Short label of this bridge, `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/apps/ingress-agent/[a-z0-9-]{0,30}[a-z0-9])?$`. Needed for `/v1/info` |
 | `INGRESS_HOST` | unset. Public DNS name of the bridge (lowercase, no scheme, port or path). Needed for `/v1/info` |
 | `INGRESS_PORT` | `443`. Public port, 1-65535 |
 | `INGRESS_SNI` | `INGRESS_HOST`. Reality server name, same format as the host |
