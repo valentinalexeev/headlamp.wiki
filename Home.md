@@ -12,7 +12,8 @@ Infrastructure code for a self-hosted, Tailscale-compatible network:
   services leave from a chosen country (`ansible/roles/route-provisioner`)
 - **node-control** (`apps/node-control`): a small web UI, only on the tailnet, to start and stop the VM nodes.
   It can also schedule browser-script checks. These run on a node through **task-runner** (`apps/task-runner`,
-  `ansible/roles/task-runner`).
+  `ansible/roles/task-runner`). Its optional tailnet DNS module answers tailnet names: zones, A, AAAA, CNAME, TXT
+  and SRV records, and answers per user or tag. See [`docs/dns.md`](dns).
 - **funnel-ingress**: publishes tailnet services under stable public names, Funnel-style (`apps/funnel-ingress`)
 - **tailguard** (`apps/tailguard`): a WireGuard server that sends its traffic out through a tailnet exit node.
   A plain-WireGuard device, for example a home router, can then use your exit nodes.
@@ -27,7 +28,7 @@ value is a placeholder (`example.com`, `<your-...>`). Run it from **your own pri
 The private repo vendors this repo as a git submodule (`vendor/headlamp`). It holds your Terraform root
 stacks, encrypted state, Ansible inventory, variables and vault, the config of your container host and route lists.
 
-**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
+**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
 bootstrap guide. [`examples/private-repo/`](examples-private-repo) is the skeleton to copy.
 
 ## Images and releases
@@ -74,4 +75,4 @@ pull request, and you can run them before you push:
 | `make lint-config` | actionlint, hadolint and kubeconform |
 | `make check-tailscale-pins`, `make check-headscale-pin` | the version pins agree with `TAILSCALE_VERSION` and `HEADSCALE_VERSION` | See `CLAUDE.md` for the rules about what may never be committed here.
 
-Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/LICENSE).
+Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/LICENSE).

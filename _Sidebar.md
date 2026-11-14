@@ -8,6 +8,7 @@
 
 - [[0001-aws-exit-nodes-stop-by-scaling-the-group]]
 - [[0002-adopt-a-subset-of-tigerstyle]]
+- [[0003-gateway-api-controller-for-funnel-sidecar]]
 - [[dns]]
 - [[images]]
 - [[writing-manuals]]
@@ -25,6 +26,7 @@
 
 - [[role-ingress-agent]]
 - [[role-reality-ingress]]
+- [[role-ssh-ca]]
 - [[role-tailscale-userspace-socks]]
 - [[role-task-runner]]
 
@@ -41,6 +43,7 @@
 **Other**
 
 - [[UPGRADING]]
+- [[charts-gateway-controller]]
 - [[charts-tailnet-connector]]
 - [[examples-compose-control]]
 - [[examples-compose-control-backup]]
