@@ -53,7 +53,7 @@ expands `$` in a value without quotes.
 | `ENROLL_ALLOWED_HOSTS` | Optional for the core. **Required** by the policy module (`POLICY_DB`) and the tasks module (on when `REDIS_URL`, `NODE_CONTROL_STATE_KEY` and `TASKS_RUNNER_TOKEN` are set). Comma-separated Host values that the admin listener accepts. Any other value gets 400. Set it to block DNS rebinding. `*` allows any host (those two modules refuse it). `*.example.com` allows any host that ends in `.example.com` (list `example.com` too for the bare name), as in the Python app. |
 | `ENROLL_DB` | The path of the SQLite database. It enables enrolment. Put it on the state volume: `/var/lib/tailscale/enroll.db`. |
 | `ENROLL_REDIS` | `1` keeps the enrolment data in Redis, not in SQLite, so no volume is necessary (see "Enrolment in Redis"). It turns on enrolment, like `ENROLL_DB`. It needs `REDIS_URL`, `NODE_CONTROL_STATE_KEY`, `ENROLL_CONFIG` and `ENROLL_SECRET_KEY`. The app then does not use `ENROLL_DB`. |
-| `COMPAT_STRICT` | `true` or `false`. The default is `false` (#300). With `true`, node-control refuses a component whose interface version is outside its compatibility matrix. It sends no credentials to such an ingress agent, and answers `409` to such a funnel ingress. Such a task runner gets no task. With `false`, it only warns: on the Fleet page, in Attention and in `fleet-check.sh`. A component that reports no interface version (before 0.18.0) is never refused. See "Compatibility" under "Fleet". |
+| `COMPAT_STRICT` | `true` or `false`. The default is `false` (#300). With `true`, node-control refuses a component whose interface version is outside its compatibility matrix. It sends no credentials to such an ingress agent, and answers `409` to such a funnel ingress. Such a task runner gets no task. With `false`, it only warns: on the Fleet page, in Attention and in `fleet-check.sh`. With `true`, a component that reports no interface version (before 0.18.0) is refused too (#322); a component that has not answered yet is not. Turn it on only after every component runs 0.18.0 or newer. See "Compatibility" under "Fleet". |
 | `HEALTH_LISTEN` | Optional, `host:port`, for example `:9001` (#196). Serves only `GET /healthz` on this plain TCP address: `200 {"status":"ok"}` while the embedded tailscale node is `Running`, else `503` with the state. For a platform health check, such as the `[checks]` section of `fly.toml`. The admin app stays on the tailnet only. |
 | `ENROLL_PUBLIC_LISTEN` | Optional, `host:port`, for example `:8081`. With enrolment on, the public enrolment pages (`/e/`, `/sub/`, `/me`, `/oidc/*`) are also served on this plain TCP address, not only on the tailnet port 8081. Use it when a TLS edge on the same host (for example the Caddy of `examples/compose/control`) serves `link_host`, so people can enrol before they have any tunnel. The admin app stays on the tailnet only. Do not publish this port on the host: only the edge may reach it. |
 | `ENROLL_REDIS_KEY` | The key prefix of the enrolment data, `<app>:<name>`. The default is `<app>:enroll`. |
@@ -127,7 +127,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -358,7 +358,7 @@ state of all instances and groups in the account, but they cannot change them.
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -407,7 +407,8 @@ compatibility matrix (see VERSIONING.md, "Interface versions and the compatibili
 - `runners` lists the task runners that answered a health check, with their `compat`.
 - An `incompatible` part is a problem and an Attention item, with the action to take. It is "Waiting", or
   "At risk" with `COMPAT_STRICT=true`.
-- An `unknown` part (a component before 0.18.0) is a note.
+- An `unknown` part (a component before 0.18.0) is a note. With `COMPAT_STRICT=true` it is refused (#322), so it is a
+  problem and an "At risk" item too. A bridge whose agent has not answered `/v1/info` yet is not checked.
 - `compat_strict` says whether `COMPAT_STRICT` is on.
 
 A component that did not change in a release does not need to be redeployed. The check tells you when the mix that you
@@ -460,7 +461,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - Unknown keys are an error.
   - `urltest`: optional. How a device profile chooses between bridges (#313). See "Bridge selection in device profiles".
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -729,7 +730,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -1687,7 +1688,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -1718,7 +1719,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -1913,7 +1914,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.18.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.18.1/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)
