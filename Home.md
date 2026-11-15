@@ -28,7 +28,7 @@ value is a placeholder (`example.com`, `<your-...>`). Run it from **your own pri
 The private repo vendors this repo as a git submodule (`vendor/headlamp`). It holds your Terraform root
 stacks, encrypted state, Ansible inventory, variables and vault, the config of your container host and route lists.
 
-**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
+**Start with [`CLAUDE.md`](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/CLAUDE.md)** (also readable by humans): the repo rules and a step-by-step
 bootstrap guide. [`examples/private-repo/`](examples-private-repo) is the skeleton to copy.
 
 ## Images and releases
@@ -38,6 +38,8 @@ ready to use, and none of them is the default:
 
 - **AWS:** `terraform/modules/control-host/aws` builds the host, and `examples/compose/control/` runs the central nodes on it.
 - **Any Docker host:** the same compose files, with the published images and your config mounted.
+- **Google Cloud:** the compose files on a GCE VM, `terraform/modules/exit-node-vm/gcp` for exit nodes, and the charts
+  on GKE. [`docs/gcp.md`](gcp) lists what works and what is still missing.
 - **Fly.io:** a `fly.toml` per app and an overlay deploy in `examples/private-repo/`. [`docs/images.md`](images) explains what each image does, how they fit together and what each needs from its host, and [`VERSIONING.md`](VERSIONING) covers tags and release rules. [`UPGRADING.md`](UPGRADING) lists what a site repo must change for each release.
 
 Each release also publishes the Helm chart [`charts/tailnet-connector`](charts-tailnet-connector) to
@@ -75,4 +77,4 @@ pull request, and you can run them before you push:
 | `make lint-config` | actionlint, hadolint and kubeconform |
 | `make check-tailscale-pins`, `make check-headscale-pin` | the version pins agree with `TAILSCALE_VERSION` and `HEADSCALE_VERSION` | See `CLAUDE.md` for the rules about what may never be committed here.
 
-Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/LICENSE).
+Third-party notices: [`THIRD_PARTY.md`](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/THIRD_PARTY.md). License: [MIT](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/LICENSE).

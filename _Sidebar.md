@@ -10,6 +10,7 @@
 - [[0002-adopt-a-subset-of-tigerstyle]]
 - [[0003-gateway-api-controller-for-funnel-sidecar]]
 - [[dns]]
+- [[gcp]]
 - [[images]]
 - [[writing-manuals]]
 
@@ -35,6 +36,7 @@
 - [[terraform-control-host-aws]]
 - [[terraform-exit-node-vm-aws]]
 - [[terraform-exit-node-vm-cloudru]]
+- [[terraform-exit-node-vm-gcp]]
 - [[terraform-exit-node-vm-oci]]
 - [[terraform-exit-node-vm-openstack]]
 - [[terraform-exit-node-vm-selectel]]

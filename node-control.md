@@ -63,6 +63,7 @@ expands `$` in a value without quotes.
 | `AGENT_URL`, `AGENT_TOKEN` | The address (dialled through the tailnet) and bearer token of the agent of the first bridge. They are required with `ENROLL_DB` or `ENROLL_REDIS=1` only for the old single-host `enroll.json`. In the list shape, they are the optional fallback of the FIRST entry (no `agent_url`, no `AGENT_TOKEN_<NAME>`). |
 | `HY2_OBFS_<NAME>` | The Salamander password of a bridge with `hy2_port`, the same as its `hy2_obfs_password`. Same name rule as `AGENT_TOKEN_<NAME>`. Without it, the profile has no obfuscation, and a bridge with Salamander does not answer. |
 | `ENROLL_TAILNET_DST` | The ACL destinations that clients of a bridge with `"tailnet_access": "all"` may reach, comma-separated, for example `tag:lan:*,tag:db:5432`. Empty by default. See "Tailnet access through a bridge". |
+| `ENROLL_SELECTION_UI` | `1` turns on the bridge selection console (#314). Off by default. See "Bridge selection console". |
 | `ENROLL_INGRESS_TAG` | The ACL source of the generated tailnet access rule. The default is `tag:ingress`. Set it to the tag of the bridge's SOCKS tailscaled, which comes from `socks_authkey`. |
 | `AGENT_TOKEN_<NAME>` | One bearer token for each bridge. `<NAME>` is the bridge name in upper case, with `-` as `_` (`ingress-2` reads `AGENT_TOKEN_INGRESS_2`). The `token_env` of an entry names another variable in its place. |
 | `POLICY_DB` | The path of the SQLite change history. It enables the policy console (`/policy`). Put it on the state volume: `/var/lib/tailscale/policy.db`. It needs `HEADSCALE_LOGIN_SERVER` and `HEADSCALE_API_KEY`. |
@@ -77,6 +78,9 @@ expands `$` in a value without quotes.
 | `OPENSTACK_CLOUDS` | Optional. Other OpenStack-compatible clouds, as `NAME=https://<keystone>/v3`, comma separated. `NAME` is upper case. The credentials of each cloud are `NAME_ACCOUNT_ID`, `NAME_PROJECT_ID`, `NAME_USER`, `NAME_PASSWORD` and `NAME_REGION`. Only this variable sets where these credentials go, so `nodes.json` cannot send them to a different URL. |
 | `AWS_REGION` | The region of the `aws` nodes that do not set `"aws": {"region": ...}`. **Required off EC2.** On an EC2 host, the host's own region from IMDSv2 is the default (#220). Then node-control in a container on a bridge network needs the IMDS hop limit 2 (`control-host/aws` `metadata_hop_limit`). |
 | `AWS_PROFILE`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_EC2`, `AWS_ENDPOINT_URL_AUTO_SCALING` | The standard AWS credential chain. Use an instance or task role if possible, so that no key is necessary. The endpoint override is optional. See "AWS permissions". |
+| `GCP_PROJECT` | The project of the `gcp` nodes that do not set `"gcp": {"project": ...}`. **Required off GCE.** On a GCE host, the host's own project from the metadata server is the default (#221). |
+| `GCP_ZONES` | Optional. Comma-separated zones in which the `gcp` provider looks for a VM. Empty (default): all zones, in one aggregated list call. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Optional. The `gcp` provider uses Application Default Credentials: this file (a service account key or a Workload Identity Federation config), or the metadata server on GCE. See "GCP permissions". |
 | `FLY_API_TOKEN` | The app-scoped deploy token for the controlled Fly app or apps. |
 | `ADMIN_CONFIG` | Optional. The path of the admin roles file (see "Admin roles"). A file that does not parse, has an unknown field or names an unknown role stops the start. |
 | `ADMIN_USERS` | Optional. Comma-separated tailnet logins that get the `owner` role. |
@@ -127,7 +131,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -356,9 +360,42 @@ instances or groups:
 The two describe actions do not support resource conditions, so they must have `"Resource": "*"`. They can read the
 state of all instances and groups in the account, but they cannot change them.
 
+### GCP permissions
+
+The `gcp` provider (#214) starts and stops a GCE VM, as `terraform/modules/exit-node-vm/gcp` makes it. A stop keeps the
+boot disk and the tailscaled state on it. So a start brings back the same headscale node (same id, name and IPs).
+A preempted Spot VM is stopped, not deleted, and node-control can start it again.
+
+The provider finds the VM by its name, in the project, in one call over all zones (`GCP_ZONES` narrows it). It acts only
+on a VM with the label `headlamp-exit-node=true`: it refuses any other VM. A node block can pin the VM:
+`"gcp": {"project": "<project>", "zone": "<zone>", "instance_name": "<name>"}`.
+
+Make a custom role with only these permissions, for example `headlampExitNodeControl`:
+
+```text
+compute.instances.get
+compute.instances.start
+compute.instances.stop
+```
+
+Grant it **on each exit node VM**, not on the project. Then node-control cannot start or stop other VMs. IAM conditions
+cannot read labels, so the label check in node-control is a second guard, not the boundary. The `exit-node-vm/gcp`
+module makes this grant when you set `controller_member` and `controller_role`.
+
+The lookup by name also needs `compute.instances.list` on the project. Grant it in a second role that has only that
+permission. It reads the state of all VMs in the project, but it cannot change them. To avoid it, pin each node with
+`"gcp": {"zone": ...}`: then the provider reads the VM directly and does not list.
+
+1. The `exit-node-vm/gcp` module puts the label on the instance (not on the boot disk).
+2. On GCE, give the roles to the service account of the host that runs node-control. No key is needed.
+3. Outside GCP, for example on an AWS control host, use Workload Identity Federation. Make a workload identity pool
+   with an AWS provider. Let the host's role use a service account with the roles. Set `GOOGLE_APPLICATION_CREDENTIALS`
+   to the federation config file. Then no long-lived key is needed.
+4. A service account key file also works. Keep it as a secret.
+
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -461,7 +498,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - Unknown keys are an error.
   - `urltest`: optional. How a device profile chooses between bridges (#313). See "Bridge selection in device profiles".
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -522,6 +559,78 @@ Things to know:
   does the fix. Test a change on one device first.
 - There is no per-device choice of a group. A person can still select one outbound by hand in the app.
 - `make test-profile-clients` checks the profile goldens with the real sing-box and mihomo, on docker.
+
+### Bridge selection console
+
+The console page **Bridge selection** (`/enroll/selection`, #314) changes the bridge selection without an edit of
+`enroll.json` and without a redeploy. The page is off by default.
+
+To turn it on, set `ENROLL_SELECTION_UI=1` and restart node-control. Without it, the page, its API and the top bar
+entry are not there, and node-control does not use stored values. Then each profile is the profile of `enroll.json`.
+
+What you can change:
+
+- The `urltest` values: `tolerance`, `interval`, `url` and `strategy`. The limits are the same as in `enroll.json`.
+  The strategy `url-test` removes a `strategy` of `enroll.json`.
+- The `group` of each bridge. An empty group removes the group of `enroll.json`.
+- The order of the bridges in the profile.
+- **Drain**, for each bridge. New profiles do not have a drained bridge. The credentials stay on the bridge. You
+  cannot drain all bridges.
+
+What you cannot change: the host, public key, short ID, SNI, port and tokens of a bridge. These come only from
+`enroll.json` and from the approval of a discovered bridge.
+
+Each value has one source. The page shows the source of each value:
+
+| Source on the page | Meaning |
+|---|---|
+| console | A value from this page. It has priority. |
+| enroll.json | No console value. The value comes from `enroll.json`. |
+| default | No console value and no value in `enroll.json`. The built-in default applies. |
+
+To change a value, do these steps:
+
+1. Change the value on the page.
+2. Click **Preview**. node-control validates the values. If `sing-box` is on the `PATH`, node-control also does
+   `sing-box check` on a profile of a test device. The page shows each change with its old and new value and source.
+   It also shows the selection groups of the sing-box and Clash profiles.
+3. Click **Apply**. **Apply** is available only after a preview of the same values.
+4. Test the change on one device: refresh its subscription in the app.
+5. If the change is bad, click **Revert last change**. This goes back one step. A second revert is not possible.
+
+> **WARNING:** A change applies to all devices, each at its next subscription update. A bad value stays on a device
+> until that update, and the revert does too. Test each change on one device first.
+
+The audit log records each preview (`selection.preview`), apply (`selection.apply`) and revert (`selection.revert`).
+Each entry has the caller, the time, and the old and new values. See "The enrolment audit log".
+
+Permissions: the page and `GET /enroll/selection/state` need `enroll.view`. Preview, apply and revert need
+`enroll.admin`.
+
+The values are in the table `selection_doc` (SQLite), or in the hash `<prefix>:selection` (Redis, sealed like the
+tailnet grants). They are not part of `enroll-export` or of the backup.
+
+#### Write the console values to `enroll.json`
+
+Console values that are not in git can drift from the site repo. To prevent this, write them back to `enroll.json`
+with `scripts/bridge-selection.sh`. It works like `headscale-policy.sh pull`. Run it from a tailnet node whose user has
+`enroll.view`:
+
+```sh
+NODE_CONTROL_URL=http://node-control.<tailnet>:8080 scripts/bridge-selection.sh diff --file site/enroll.json
+NODE_CONTROL_URL=http://node-control.<tailnet>:8080 scripts/bridge-selection.sh pull --file site/enroll.json
+```
+
+- `diff` shows the change, and exits 1 when the file is different.
+- `pull` writes the top-level `urltest` object (only values that are not built-in defaults), the `group` of each
+  bridge and the order of `ingresses`. It does not change other keys.
+- `enroll.json` has no drain key. `pull` keeps a drained bridge in the file and shows a note. Remove the bridge from the
+  file yourself if necessary.
+- The command reads `GET /enroll/selection/export`. Exit codes: 0 no change or written, 1 difference (`diff`), 2 usage
+  or a bad file, 3 remote failure.
+
+After you deploy the new `enroll.json`, revert the console values, or apply empty values, so that `enroll.json` is the
+source again.
 
 ### Intermittent bridges
 
@@ -730,7 +839,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -1049,7 +1158,7 @@ The command palette (`Ctrl/Cmd+K`, or the search button) filters these in the br
 
 ### The enrolment audit log
 
-With enrolment on, the app records device and node actions as `core.AuditEntry` (`at`, `actor`, `action`, `detail`) in the enrolment backend. The actions are `device.create`, `device.link`, `device.revoke`, `device.delete`, `device.extend`, `device.rotate_secret`, `bridge.approve`, `bridge.unapprove`, and node start and stop. The backend location is the `audit` table in SQLite, or the list `<prefix>:audit` in Redis.
+With enrolment on, the app records device and node actions as `core.AuditEntry` (`at`, `actor`, `action`, `detail`) in the enrolment backend. The actions are `device.create`, `device.link`, `device.revoke`, `device.delete`, `device.extend`, `device.rotate_secret`, `bridge.approve`, `bridge.unapprove`, `selection.preview`, `selection.apply`, `selection.revert`, and node start and stop. The backend location is the `audit` table in SQLite, or the list `<prefix>:audit` in Redis.
 
 The log has a limit of **1000** entries, newest first. The app drops older entries when it writes new ones. It also records acknowledgements here (`attention.acknowledge`, `attention.unacknowledge`). The detail holds names and dates only, never a link, key or subscription URL. The app cuts each field to a fixed length. A failure to write an entry goes to the log and never fails the action.
 
@@ -1813,10 +1922,18 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
       },
       "on_failure": {
         "cooldown": "24h",
+        "streak": 1,
         "notify": {
           "topic": "NTFY_TOPIC",
-          "title": "{task} failed",
-          "message": "{reason}"
+          "title": "{task} failed ({class})",
+          "message": "{reason} {detail}"
+        }
+      },
+      "on_recovery": {
+        "notify": {
+          "topic": "NTFY_TOPIC",
+          "title": "{task} recovered",
+          "message": "{task} succeeded again"
         }
       }
     }
@@ -1824,7 +1941,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -1840,10 +1957,14 @@ A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks
 | `healthcheck` | no | The NAME of a secret that holds a healthchecks-style ping URL. |
 | `alert.when` | with `alert` | `field` (a numeric result field), `op` (one of `<` `<=` `>` `>=` `==` `!=`) and `value` (number). |
 | `alert.cooldown` | no | `24h`. It must be positive. |
-| `alert.notify`, `on_failure.notify` | with the block | `topic` (a secret NAME: the ntfy topic is never in the config. `ntfy.sh` is a public service where the topic name is the only access control, so keep a long random topic as the secret), `priority` (`min`, `low`, `high`, `max`; any other value is the ntfy default), `title`, `message`. |
+| `alert.notify`, `on_failure.notify`, `on_recovery.notify` | with the block | `topic` (a secret NAME: the ntfy topic is never in the config. `ntfy.sh` is a public service where the topic name is the only access control, so keep a long random topic as the secret), `priority` (`min`, `low`, `high`, `max`; any other value is the ntfy default), `title`, `message`. |
 | `on_failure.cooldown` | no | `24h`. It must be positive. |
+| `on_failure.streak` | no | `1`. From 1 to 100. The module sends the failure message only when the failure streak is this value or more. With `2`, one failed sequence sends nothing, and a second failed sequence in a row sends the message. The failure ping does not wait for the streak. |
+| `on_recovery` | no | Needs `on_failure`. The module sends this message one time, on the first success after a failure message went out. If the send fails, the next success tries again. |
 
-The module replaces `{name}` in a title or message. In an alert, it uses the scalar result field of that name. In a failure message, it uses `task` and `reason`. An unknown name stays as written, so a mistake in the name is visible. `{task}` is also available in alert text. The module refuses a placeholder with a colon.
+The module replaces `{name}` in a title or message. In an alert, it uses the scalar result field of that name. In a failure message, it uses `task`, `reason`, `class` (the failure class, see below) and `detail`. `detail` gives the node counts of `no eligible node`, for example `tagged 2, matching 1, online 0`. It is empty for other reasons. In a recovery message, it uses `task`.
+
+An unknown name stays as written, so a mistake in the name is visible. `{task}` is also available in alert text. The module refuses a placeholder with a colon.
 
 A candidate node for a task has the runner tag and matches `target` (and is online when `online` is set). Its runner must answer its health check as reachable and idle. A candidate node must also have a tailnet IPv4 address. Among the candidates, the module prefers the node that last ran the task successfully, then the least busy node, then the lowest name. If none is eligible, the attempt fails with `no eligible node`. A runner that refuses the token (`401`) counts as unhealthy. node-control logs `runner rejected the token` with the name of the node, one time for each process start.
 
@@ -1855,7 +1976,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -1910,7 +2031,10 @@ Run view:
 - `duration_ms` (null until the run ended).
 - `result`.
 - `script_sha` (SHA-256 of the script that ran).
-- `notify_outcome` (for example `alert=sent ping=sent`; `suppressed` when a cooldown held the message back).
+- `notify_outcome`, for example `alert=sent ping=sent`. `suppressed`: a cooldown held the message back. `held`: the failure streak is below `on_failure.streak`. `recovery=sent`: the run sent the `on_recovery` message.
+- `class` (`transient`, `structural` or `unknown` for a failed or lost run; empty for other states and for runs from before 0.20.0).
+- `counts` (on a `no eligible node` failure only, else null): `tagged`, `matching`, `online`, `address` and `healthy`. Each is the number of nodes left after that filter (see the list below).
+- `detail` (the counts as text, for example `tagged 0`; empty for other reasons).
 
 The API never exposes the location of a run on its node.
 
@@ -1941,7 +2065,9 @@ History has limits. The module keeps the newest 200 runs for each task. It also 
 
 A *sequence* is the attempts that one scheduled (or manual) run makes. An attempt that fails with attempts left stores the attempt number and its due time, and returns. Nothing sleeps: the scheduler wakes at that time, and a restart continues the backoff.
 
-Only the last failed attempt of a sequence counts. It increments `streak`, and sends the failure message (when `on_failure` is set, at most once per its cooldown) and the failure ping. A success resets `streak` and schedules the next run. A manual run (`POST /tasks/{id}/run`) drops a pending retry and starts at attempt 1. It follows the same retry, alert and failure rules, but does not move a future scheduled time.
+Only the last failed attempt of a sequence counts. It increments `streak` and sends the failure ping. It also sends the failure message when `on_failure` is set and `streak` is `on_failure.streak` or more, at most once per its cooldown. A structural failure (see the class table below) is always the last attempt. The module skips the retries left, because they cannot succeed, and sends the failure message at once.
+
+A success resets `streak` and schedules the next run. A manual run (`POST /tasks/{id}/run`) drops a pending retry and starts at attempt 1. It follows the same retry, alert and failure rules, but does not move a future scheduled time.
 
 Tasks that share one node: use `retry.attempts` of at least 2, with a short backoff. Two tasks due at the same moment can both see the runner of the node as idle before one of them starts. The attempt of the other task then fails with `node busy`. That is a failed attempt by design, so without a retry it would count as a failed sequence.
 
@@ -1950,6 +2076,8 @@ Example with `"attempts": 3` and `"backoff": ["2m", "10m"]`:
 1. Attempt 1 fails. The wait is 2 minutes.
 2. Attempt 2 fails. The wait is 10 minutes.
 3. Attempt 3 fails. The result is one failure message, `streak` + 1, and the next scheduled run at the normal interval.
+
+If attempt 1 fails with `no eligible node` (structural), the module does not retry. It sends the failure message after attempt 1 and schedules the next run at the normal interval.
 
 An attempt fails with a short reason, such as:
 
@@ -1961,6 +2089,24 @@ An attempt fails with a short reason, such as:
 - `timeout`. The runner enforces the timeout. node-control cancels a run that is still reported as running 10 s after it.
 - The error text of the script.
 - `bad result: ...`.
+
+Each failed or lost attempt has a failure class. The class tells if a retry can fix the failure:
+
+| reason | class | what to do |
+|---|---|---|
+| `node busy`, `timeout`, `runner unreachable`, `runner lost the run`, `cannot list nodes`, an error of the start call to the runner | `transient` | Nothing, if it does not repeat. A retry can fix it. |
+| `no eligible node`, `ambiguous target`, `script not found: <name>`, `secret not configured: <names>` | `structural` | Change the setup. A retry cannot fix it, so the module does not retry. |
+| the error text of the script, `bad result: ...` | `unknown` | Read the reason. A script cannot set its own class. |
+
+`no eligible node` is structural also when a node is offline for a short time. The run then gives the node counts, for example `no eligible node (tagged 2, matching 1, online 0)`. The counts stop at the first filter with no node left:
+
+1. `tagged`: the nodes with the runner tag (`TASKS_RUNNER_TAG`). `tagged 0` means that no node has the tag.
+2. `matching`: of those, the nodes that match `target`.
+3. `online`: of those, the nodes that are online. When `target.online` is not set, every matching node counts.
+4. `with address`: of those, the nodes with a tailnet IPv4 address.
+5. `healthy`: of those, the nodes whose runner health probe passed. A runner that is busy or refuses the token is not healthy.
+
+The Tasks page shows the reason, the counts and the class of each failed run. The Attention item of a failing task gives the class and, for a reason that the module wrote, the reason with its counts. It does not show the error text of a script.
 
 When `alert` is set, the module evaluates the condition on every successful run. A result without the field, or with a non-number there, is a failed attempt (`bad result`), not a silent pass.
 
@@ -1979,7 +2125,7 @@ Crash behaviour: the module stores the cooldown only after ntfy accepted the mes
 
 ### Metrics
 
-With `TASKS_METRICS_ADDR` set, a read-only listener answers `GET /metrics` (Prometheus text format 0.0.4). Every other path is `404` and every other method is `405`. It has **no authentication by design** and serves counters and gauges only. Labels are limited to task ids, node names, run states and notification kinds (never a result value, an account, a secret or a URL).
+With `TASKS_METRICS_ADDR` set, a read-only listener answers `GET /metrics` (Prometheus text format 0.0.4). Every other path is `404` and every other method is `405`. It has **no authentication by design** and serves counters and gauges only. Labels are limited to task ids, node names, run states, failure classes and notification kinds. They never hold a result value, an account, a secret or a URL.
 
 > **WARNING:** Bind the metrics listener on a private network only, because it has no authentication. The listener uses the network of the machine, not the tailnet. Publish no port for it. On Fly.io, with no `[[services]]` in `fly.toml`, only the Fly private network can reach it. Thus any app in the same Fly organisation network can read it. The content (ids, counts, states) is of low sensitivity but not secret.
 
@@ -1987,7 +2133,7 @@ The module logs a listen error one time and continues to work. Values are in mem
 
 | metric | type | labels |
 |---|---|---|
-| `task_runs_total` | counter | `task`, `node`, `state` (finished attempts; an attempt that a shutdown cuts short is not counted) |
+| `task_runs_total` | counter | `task`, `node`, `state`, `class` (finished attempts; an attempt that a shutdown cuts short is not counted). `class` is `transient`, `structural` or `unknown` for a failed or lost attempt, and empty for other states. |
 | `task_run_duration_seconds` | summary (`_sum`, `_count`) | `task` |
 | `task_alert_sent_total` | counter | `task`, `kind` (`alert`, `failure`, `ping`), `ok` (`true`, `false`) |
 | `task_notify_failures_total` | counter | `task` |
@@ -2013,6 +2159,7 @@ Useful alerts:
 - `time() - task_last_success_timestamp_seconds > 2 * <every seconds>` (the same rule as `stale`).
 - `task_failure_streak >= 2`.
 - `increase(task_notify_failures_total[1d]) > 0` (a message that did not go out).
+- `increase(task_runs_total{class="structural"}[1h]) > 0` (a failure that a retry cannot fix: change the setup).
 
 ### Heartbeat
 
@@ -2050,7 +2197,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.19.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.20.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)
