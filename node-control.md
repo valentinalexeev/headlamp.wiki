@@ -148,7 +148,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -448,7 +448,7 @@ permission. It reads the state of all VMs in the project, but it cannot change t
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -551,7 +551,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - Unknown keys are an error.
   - `urltest`: optional. How a device profile chooses between bridges (#313). See "Bridge selection in device profiles".
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -836,20 +836,39 @@ Every create, revoke or extend pushes the full credential set to the agent. A re
 Activity (no connection log, no client addresses): each device row shows two values.
 
 - **Enrolled** shows when a one-time link of the device was last spent, and how often.
-- **Last active** shows when its traffic last increased.
+- **Last connected** shows when its traffic last increased. The row of a person or an owner shows the newest
+  value of its devices.
 
-A link spend marks the device in the same step as the spend (one SQLite transaction, one script on Redis). The app derives Last active from the traffic totals that the agents already report. It looks every 5 minutes (and at each page load) and records the time when the total of a device increased since the previous look.
+The profile downloads are a third value (#436). node-control records the first and the last download of the
+profile of a device (`GET /sub/<secret>`). It keeps two times, and no address and no user agent. A link preview does not
+count. The download is the sign that an app is set up. A device made on the self-service page has no one-time
+link, so this is the only sign for it.
+
+The state of an active device:
+
+- **Not set up**: no link was spent, the profile was never downloaded, and the device has no traffic.
+- **Set up, no traffic yet**: the app has the profile, but the device has no traffic yet.
+- **Active**: the device had traffic.
+
+A link spend marks the device in the same step as the spend (one SQLite transaction, one script on Redis). The app derives Last connected from the traffic totals that the agents already report. It looks every 5 minutes (and at each page load) and records the time when the total of a device increased since the previous look.
 
 The counters reset when xray restarts (the agent restarts it whenever the credential set changes). Thus a total that fell but is above zero also counts as activity since the reset. The first look at a device only gives the baseline. The app skips a look at which a bridge did not answer, because the absent counters would read as a reset. The resolution is therefore about 5 minutes. A device that was active only while node-control was down shows nothing for that time.
 
-`GET /enroll/devices` rows carry `enrolled_at`, `enrol_count` and `last_active` (unix seconds, 0 = never). SQLite databases get the three columns on open. Redis device records without them read as 0. JSON and SQLite exports and imports carry them.
+`GET /enroll/devices` rows carry `enrolled_at`, `enrol_count`, `last_active`, `profile_at` and `profile_last`
+(unix seconds, 0 = never). SQLite databases get the columns on open. Redis device records without them read as
+0. JSON and SQLite exports and imports carry them.
+
+The **Traffic** column shows the counters since each bridge last restarted them (on a credential change). It is
+marked **Traffic\*** (partial) when a bridge did not answer, so an empty value means no traffic only when all
+bridges answered (#436).
 
 The buttons of a row depend on its state, so the page shows no useless button:
 
 - A revoked device has only Delete.
 - An expired device has Extend and Revoke.
-- An active device that was never enrolled has New link, Extend and Revoke.
-- An active device that is already enrolled has Extend and Revoke (it has its profile).
+- An active device that is not set up has New link, Extend and Revoke. A device made on the self-service page
+  gets no New link: its person adds the app from the self-service page.
+- An active device that is set up has Extend and Revoke (it has its profile).
 
 `POST /enroll/devices/{id}/links` answers `409` for a revoked or expired device, because a link for it would exist and never work.
 
@@ -901,7 +920,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -1112,7 +1131,11 @@ The Devices page (#287) shows one tree. Each row of the first level is one of th
 Open a row to see its devices and its invitations. A device row has the same columns and actions as before (**New link**, **Extend**, **Revoke**, **Delete**). An invitation row shows its state, its end date and who made it, with **Withdraw** while it waits.
 
 - A closed row shows its counts: devices, how many need attention, and waiting invitations.
-- The filters (**Active**, **Expiring soon**, **Never used**, **Revoked**, **All**) apply to the devices. A waiting invitation shows under **Active** and **All**. A used, expired or withdrawn invitation shows only under **All**.
+- The filters (**Active**, **Expiring soon**, **Not set up**, **Revoked**, **All**) apply to the devices. A waiting invitation shows under **Active** and **All**. A used, expired or withdrawn invitation shows only under **All**.
+- The row of a person or an owner shows **last connected**: the newest traffic of its devices. The last sign-in to
+  the self-service page is in the hover text only, because it is not a connection.
+- The table has no **Client** column (#436). For a device made on the self-service page, the stored client is
+  always `sing-box`: the person picks the app later.
 - The search box finds people, owners, device names and invitation emails, and opens the rows that it finds.
 - The open rows are in the URL (`?open=`). A reload and the refresh keep them.
 - Without self-enrolment, the tree has only the owners and their devices.
@@ -2004,7 +2027,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -2039,7 +2062,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -2260,7 +2283,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)
