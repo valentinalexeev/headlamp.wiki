@@ -8,13 +8,13 @@ missing). The gaps are at the end, as a list of follow-up work.
 
 | Part | On GCP today | Status |
 |---|---|---|
-| Control host (headscale, node-control, funnel-ingress, edge) | The compose example on a GCE VM | works with settings; no Terraform module (gap 1) |
+| Control host (headscale, node-control, funnel-ingress, edge) | `terraform/modules/control-host/gcp` and the compose example (#359) | works |
 | Exit nodes | `terraform/modules/exit-node-vm/gcp` and the node-control `gcp` provider (#214) | works |
-| Funnel wildcard DNS record | node-control writes it for Route 53 and Cloudflare only | gap 2 |
+| Funnel wildcard DNS record | The compose edge keeps it with `FUNNEL_DDNS=googleclouddns` | works with settings |
 | Funnel and serve certificates (DNS-01) | Caddy edge and node-control ACME with `googleclouddns` / `googlecloud` | works with settings |
 | GKE subnet router and serve proxies | `charts/tailnet-connector` | works |
 | GKE Gateway API | `charts/gateway-controller` (#338) | works |
-| Secrets for node-control | Environment and files; no Secret Manager reader | works with settings (gap 3) |
+| Secrets for node-control | `gcpsm://` references read from Secret Manager at start (#361) | works with settings |
 | node-control state | SQLite on a disk, or Redis (Memorystore) | works with settings |
 | Task runner, bridges | Ansible on any Ubuntu or Debian VM | works |
 
@@ -33,9 +33,9 @@ Docker, and so on a GCE VM. What to set:
   the `googleclouddns` plugin (see "The edge and its certificates" in the compose README). On a GCE VM, the plugin uses
   the VM's service account: give it `roles/dns.admin` on the one managed zone only.
 
-**Gap 1:** there is no `terraform/modules/control-host/gcp`, the twin of `control-host/aws`. It would make the VM, the
-data disk with snapshots, a static IP or load balancer, the firewall and a service account for Cloud DNS. Today a site
-writes this itself.
+**Gap 1 (closed in #359):** [`terraform/modules/control-host/gcp`](terraform-control-host-gcp)
+makes the VM, the data disk with snapshots, and the static address or load balancer. It also makes the firewall, and a
+service account for Cloud DNS and Secret Manager.
 
 ## Exit nodes
 
@@ -49,11 +49,9 @@ and Workload Identity Federation from a control host outside GCP.
 `funnel-ingress` runs on the control host behind the edge, as in the compose example. Two parts touch the DNS zone:
 
 - **Certificates:** DNS-01 with `googleclouddns` (Caddy) works today.
-- **The wildcard record:** node-control writes `*.<namespace>.<FUNNEL_DOMAIN>` for `FUNNEL_DNS_PROVIDER=route53` or
-  `cloudflare`. With a Cloud DNS zone, the Funnel page shows a checklist, and you add the record by hand.
-
-**Gap 2:** a `googleclouddns` provider for the funnel record in `internal/dnsrec` (Cloud DNS `changes.create`, with the
-same service account as the edge).
+- **The wildcard record:** the edge keeps `*.<FUNNEL_DOMAIN>` with `FUNNEL_DDNS=googleclouddns` and the same service
+  account (see "The funnel record" in the compose README). Set `FUNNEL_DNS_CHECK=lookup` in node-control, and the
+  Funnel page shows the status of the record.
 
 ## Serve names (tailnet-only HTTPS)
 
@@ -74,15 +72,15 @@ cert-manager`), with a cert-manager Cloud DNS issuer and Workload Identity.
 
 ## Secrets and state
 
-- **Secrets.** node-control reads its secrets from the environment and from files. On GCE, keep them in Secret
-  Manager. Write them to the compose `.env` or secret files at boot, as the exit node module does for its auth key.
+- **Secrets.** A secret variable of node-control can be a Secret Manager reference,
+  `gcpsm://projects/<project>/secrets/<secret>`, read at start with the VM's service account
+  (`roles/secretmanager.secretAccessor` on each secret). See "Secrets from Google Secret Manager" in the node-control
+  README.
 - **State.** SQLite on the data disk works. Memorystore for Redis works for the modules that use `REDIS_URL`. Put it
-  on the VPC of the control host, with in-transit encryption off. node-control encrypts the state itself
-  (`NODE_CONTROL_STATE_KEY`). With in-transit encryption on, Memorystore uses a server CA that node-control has no
-  setting for yet.
+  on the VPC of the control host. With in-transit encryption on, use a `rediss://` URL and set `REDIS_CA_FILE` to the
+  server CA of the instance. node-control also encrypts the state itself (`NODE_CONTROL_STATE_KEY`).
 
-**Gap 3 (small):** an optional Secret Manager reader in node-control, so a GCE host needs no boot script for secrets.
-This is a convenience, not a blocker.
+**Gap 3 (closed in #361):** before 0.21.0, a boot script had to copy the secrets out of Secret Manager.
 
 ## Task runner and bridges
 
@@ -93,8 +91,8 @@ Open the bridge ports in a GCE firewall rule by network tag. For a 1 vCPU / 1 GB
 
 | Gap | Size | Issue |
 |---|---|---|
-| 1. `terraform/modules/control-host/gcp` | ~2 days | #359 |
-| 2. Cloud DNS provider for the funnel wildcard record | ~1 day | #360 |
-| 3. Secret Manager reader for node-control secrets (and a Redis CA setting) | ~1 day, optional | #361 |
+| 1. `terraform/modules/control-host/gcp` | done | #359 |
+| 2. Cloud DNS provider for the funnel wildcard record | done: the edge keeps it | #384 |
+| 3. Secret Manager reader for node-control secrets (and a Redis CA setting) | done | #361 |
 
 Nothing else blocks a deployment on GCP: the exit nodes, the funnel and serve certificates, and GKE work today.

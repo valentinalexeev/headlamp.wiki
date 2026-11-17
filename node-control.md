@@ -37,6 +37,22 @@ the same fingerprint of the value in your secret store, to see whether the value
 Compose, write secret values in single quotes in an `env_file` (see `examples/compose/control/README.md`). Compose
 expands `$` in a value without quotes.
 
+### Secrets from Google Secret Manager
+
+A secret variable can hold a reference instead of the value (#361). `gcpsm://projects/<project>/secrets/<secret>`
+reads the latest version. `.../secrets/<secret>/versions/<n>` reads version `n`. node-control reads each reference
+once at start, with Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS`, or the VM's service account on
+GCE). When a read fails, node-control does not start. The
+service account needs `roles/secretmanager.secretAccessor` on each secret. A trailing newline of the value is removed.
+
+- It applies to the secret variables of the fingerprint list (`HEADSCALE_API_KEY`, `TAILSCALE_AUTH_KEY`,
+  `ENROLL_SECRET_KEY`, `OIDC_CLIENT_SECRET`, `NODE_CONTROL_STATE_KEY`, `TASKS_RUNNER_TOKEN`, the OpenStack
+  `<NAME>_PASSWORD` and the others) and to `REDIS_URL`. Not to `AWS_SECRET_ACCESS_KEY`: the AWS SDK reads it from the
+  process environment, so node-control refuses a reference there.
+- The start log has one line with the names it read (`secrets read from Secret Manager`), never a value. The
+  fingerprint line is of the value, not of the reference.
+- A variable with a plain value does not change. Without a reference, node-control makes no call to Google.
+
 | variable | purpose |
 |---|---|
 | `HEADSCALE_LOGIN_SERVER` | The headscale URL. It is the control server of the embedded node and the base of the node API. |
@@ -45,6 +61,7 @@ expands `$` in a value without quotes.
 | `TAILNET_HOSTNAME` | The name on the tailnet. The default is `node-control`. |
 | `TSNET_VERBOSE` | `1` forwards the logs of the embedded tailscale node (a large quantity of log lines). By default, the app logs only messages for users, such as the login URL. At start, the app waits up to 60 s for the node to join the tailnet. If the node cannot join (bad auth key, control server not reachable), the app exits with a non-zero code. |
 | `REDIS_URL` | Secret (never in a plain config file such as `fly.toml`). The plain `redis://` URL of the shared Redis on a private network. **Percent-encode the password** if it has `/`, `?`, `#` or `@` (#217). A base64 password often has `/`, and then the URL does not parse: `python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$PW"`. Or make the password with `openssl rand -hex 32`, which has none of these. When it is set, the tailscale state is in Redis, not in a file (see "Tailscale state"). When it is not set, the state is in a file under `/var/lib/tailscale`, as before. |
+| `REDIS_CA_FILE` | Optional. A PEM file with the CA certificates that a `rediss://` `REDIS_URL` must chain to, instead of the system roots. Memorystore for Redis with in-transit encryption has its own server CA: download it (`gcloud redis instances describe ... --format='value(serverCaCerts[0].cert)'`) and set this. A file that does not read or has no certificate stops the start. |
 | `REDIS_KEY` | Optional hash key for the state. The default is `<FLY_APP_NAME or TAILNET_HOSTNAME>:tsnet` (for example `node-control:tsnet`; Fly.io sets `FLY_APP_NAME`). It must have the form `<app>:<name>` and must not contain `* ? [ \`. |
 | `NODE_CONTROL_STATE_KEY` | Secret. 32 random bytes, base64 (`openssl rand -base64 32`). It encrypts the Redis state (AES-256-GCM). It is required with `REDIS_URL` unless `STATE_ALLOW_PLAINTEXT=1`. Without `REDIS_URL`, the app ignores it and logs a warning. |
 | `STATE_ALLOW_PLAINTEXT` | `1` keeps the Redis state unencrypted. This is an explicit opt-out. We do not recommend it, because the state holds node private keys. |
@@ -131,7 +148,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.20.1/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -187,7 +204,43 @@ CAUTION: Import replaces all stored roles and grants. The rules above also apply
 
 **Export** gives the stored roles and grants in the `ADMIN_CONFIG` format.
 
-NOTE: With no OIDC sign-in on the console, a `group:<name>` grant has no effect yet. Only tailnet logins match.
+NOTE: A `group:<name>` grant applies only to an admin who signed in with OIDC on the console (see the next section).
+Without the sign-in, only tailnet logins match.
+
+### Sign in with OIDC on the console
+
+With `ADMIN_OIDC=1` (#366), an admin can sign in to the console with your identity provider. A `group:<name>` grant
+then applies to them while the session lasts. The tailnet check does not change:
+
+- The console stays on the tailnet only. Every admin route still asks the tailnet who calls, and refuses a tagged node.
+- The sign-in adds the groups of the ID token to the caller's tailnet login. It adds nothing else.
+- The person who signs in must be the tailnet login. The verified email of the ID token must be the login. For a
+  login without a domain (`alice@`), the name before the `@` must match. Another account gets `403` and no groups.
+- The session cookie is valid only for the tailnet login that signed in. On another device with another login, it
+  gives nothing.
+
+The sign-in needs HTTPS, so node-control serves the console also at `https://<ADMIN_CONSOLE_NAME>` on its tailnet
+address, port 443. It uses the serve certificate, so the serve module must be on (`SERVE_DB`, `SERVE_ZONE`). With
+`SERVE_CERT_SOURCE=acme`, browsers trust the certificate. With the serve CA, install the CA on the admin devices
+(`/serve/ca.crt`). The name resolves to node-control through the serve DNS answers. Plain `:80` stays as before.
+
+| Variable | Purpose |
+|---|---|
+| `ADMIN_OIDC` | `1` turns on the sign-in and the console on HTTPS. Unset: no change. |
+| `ADMIN_CONSOLE_NAME` | The console name, one label under `SERVE_ZONE`. The default is `console.<SERVE_ZONE>`. A serve service cannot use it. |
+| `ADMIN_OIDC_CLIENT_ID` | Required. A client of its own at the identity provider. Register the redirect URL `https://<ADMIN_CONSOLE_NAME>/auth/callback`. |
+| `ADMIN_OIDC_CLIENT_SECRET` | The client secret. Empty for a public client (PKCE is used either way). |
+| `ADMIN_OIDC_ISSUER` | The issuer. The default is `OIDC_ISSUER`. |
+| `ADMIN_OIDC_GROUPS_CLAIM` | The claim with the groups. The default is `OIDC_GROUPS_CLAIM`, then `groups`. |
+| `ADMIN_OIDC_SCOPES` | The scopes. The default is `openid email profile groups`. |
+| `ADMIN_OIDC_SESSION_HOURS` | The session length, 1 to 24. The default is 8. There is no refresh: sign in again after it. |
+
+To sign in, open `https://<ADMIN_CONSOLE_NAME>/auth/login`. `GET /auth/me` shows whether you are signed in, and until
+when. `POST /auth/logout` signs you out at once.
+
+A grant change on the Access page applies at the next request. A person whom the identity provider removes from a
+group keeps the group until the session ends, at most `ADMIN_OIDC_SESSION_HOURS`. Sessions are in memory: a restart
+of node-control signs everyone out.
 
 ### No admin configured
 
@@ -395,7 +448,7 @@ permission. It reads the state of all VMs in the project, but it cannot change t
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.20.1/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -498,7 +551,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - Unknown keys are an error.
   - `urltest`: optional. How a device profile chooses between bridges (#313). See "Bridge selection in device profiles".
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.20.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -641,6 +694,15 @@ gets an answer (`GET /v1/egress`, see the ingress-agent README). When it fails, 
 "`<bridge>` cannot reach the internet through its exit node", with the error. Clients of such a bridge connect and get
 no reply, though the bridge is in sync. `GET /enroll/ingresses` has the result of each bridge in `egress`. An agent
 before 0.15.2 has no self-test, and node-control then shows nothing for it.
+
+**Bridge path check.** The agent of a bridge can also run a path check, which is off by default. It tests the
+path from the bridge network to the control host (`GET /v1/pathcheck`, "Path check" in the ingress-agent README). When at least one
+agent reports it, the overview shows the system line "Bridge paths". The line counts the bridges that reach the control
+host cleanly, and the bridges of each other class. `GET /enroll/ingresses` has the result of each bridge in `pathcheck`.
+
+A bridge with the same bad class in two runs in a row gets an Attention item. The title is "`<bridge>`: path to the
+control host is `<class>`". A class that cuts the bridge from the tailnet gives a critical item. `throttled`,
+`stalled`, `transfer-failed`, `udp-blocked`, `derp-only` and `edge-uplink-bad` give an info item.
 
 > **WARNING:** Mark a bridge as intermittent only if you accept this risk for it. `unreachable` over the tailnet does not prove that the bridge no longer serves clients. Its tailnet connection can be down while its front still accepts connections. Revocations and extensions that you make during that time are then not in effect on it. A revoked device can continue to work there until the agent answers again.
 
@@ -839,7 +901,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.20.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -1410,7 +1472,8 @@ The ingress reaches two machine endpoints on the admin listener: `GET /ingress/v
 | `FUNNEL_KEY_USER` | The headscale user NAME that owns publisher keys (resolved to an id when the module mints a key). |
 | `FUNNEL_ADMIN_USERS` | The tailnet logins that can use the page and API (required). |
 | `FUNNEL_RESERVED_PORTS` | The ports that the ingress uses itself. The default is `8080,9100`. No namespace can allow them (the ingress would refuse the whole configuration). |
-| `FUNNEL_DNS_PROVIDER` | Optional: `route53` or `cloudflare`. node-control then keeps the record `*.<FUNNEL_PUBLIC_DOMAIN>` that points at `FUNNEL_INGRESS_HOSTNAME`. It checks the record every 10 minutes, and the page shows its status. Use it with on-demand certificates at the edge. Not for a Fly.io target. |
+| `FUNNEL_DNS_PROVIDER` | Deprecated (#384), optional: `route53` or `cloudflare`. node-control then keeps the record `*.<FUNNEL_PUBLIC_DOMAIN>` that points at `FUNNEL_INGRESS_HOSTNAME`. It checks the record every 10 minutes, and the page shows its status. Prefer `FUNNEL_DDNS` at the compose edge. Not for a Fly.io target. |
+| `FUNNEL_DNS_CHECK` | Optional: `lookup`. node-control looks the record `*.<FUNNEL_PUBLIC_DOMAIN>` up every 10 minutes and the page shows whether it points at `FUNNEL_INGRESS_HOSTNAME`. No DNS credentials. Not with `FUNNEL_DNS_PROVIDER`. |
 | `FUNNEL_DNS_ZONE` | The ID of the zone that holds the record. |
 | `FUNNEL_DNS_CLOUDFLARE_TOKEN` | Cloudflare only: a token that can edit DNS in that one zone. Route 53 uses the standard AWS credentials, for example the instance role. |
 
@@ -1941,7 +2004,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.20.1/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -1976,7 +2039,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.20.1/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -2197,7 +2260,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.20.1/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.21.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)

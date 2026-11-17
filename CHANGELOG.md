@@ -4,6 +4,41 @@ Notable changes, per [Keep a Changelog](https://keepachangelog.com). Versions fo
 
 ## Unreleased
 
+## 0.21.0 - 2026-11-16
+
+### Added
+
+- task-runner role: `task_runner_profile: small` for a shared 1 vCPU / 1 GB host (#215). It lowers the limits, uses Playwright's Chromium instead of Google Chrome in sessions, adds memory-saving session browser flags, a 1 GB swap file and the removal of snapd and multipath-tools. New variables `task_runner_session_chrome`, `task_runner_session_browser_flags`, `task_runner_swap_mb` and `task_runner_trim_services`. The image builds on a slim Node base (for example `node:22-trixie-slim`): the run stage then installs only the headless shell of Chromium, and the run image is 891 MB instead of about 2.5 GB. Tested on a 1 GB Debian 13 VM: a task run and a session with two tabs, with no OOM kill (numbers in the role README, "Smaller nodes").
+- node-control: a secret variable can be a Google Secret Manager reference, `gcpsm://projects/<project>/secrets/<secret>[/versions/<n>]` (#361). node-control reads it once at start with Application Default Credentials and does not start when a read fails. It applies to the secret variables of the fingerprint list and `REDIS_URL`, not to `AWS_SECRET_ACCESS_KEY` (refused). Without a reference, nothing changes and no call is made.
+- node-control: `REDIS_CA_FILE`, a PEM file of CA certificates for a `rediss://` `REDIS_URL` (#361), for example the server CA of Memorystore with in-transit encryption. Unset: the system roots, as before.
+- task-runner: roles and a slot for each role (#324). The image has two stages, `run` (Playwright and its Chromium) and `session` (plus Xvnc, openbox, noVNC and Chrome). The Ansible role builds `run` only unless `task_runner_roles` has `session`, so a task-only node gets no session tools. New `task_runner_shared_slot` (default `true`, no change): with `false`, a run and a session each have their own slot and their own memory limit (`task_runner_session_memory`), so a session no longer makes the node busy for scheduled tasks. Preflight checks that both containers fit in `task_runner_memory_max`. `GET /v1/health` adds `roles`, `run_busy`, `session_busy` and `shared_slot` (additive, `runner-api` stays 1). The Fleet page shows the roles of each runner. New runner settings `RUNNER_SESSION_IMAGE`, `RUNNER_SESSION_MEMORY` and `RUNNER_SHARED_SLOT`.
+- Terraform module `control-host/gcp` (#359), the GCE twin of `control-host/aws`: one VM with Docker (Ubuntu 26.04 LTS Minimal, Shielded VM, OS Login), a separate data disk at `/srv/headlamp/data` with `prevent_destroy` and daily snapshots, a static address on the VM or on an external passthrough network load balancer (`load_balancer`), a firewall for 443/tcp, 80/tcp and 3478/udp (SSH only from `admin_cidrs`), and a service account with no project role. As options, it can change one Cloud DNS zone (`dns_zone`) and read listed secrets (`secrets`). `make test-control-host-gcp` runs its plan checks. The compose README has a "GCP" section.
+- node-control: sign in with OIDC on the admin console (#366), off unless `ADMIN_OIDC=1`. A stored `group:<name>` grant (#123) then applies to a signed-in admin. The console stays tailnet-only: every route still asks WhoIs, and the sign-in only adds the ID token's groups to the caller's tailnet login, when the verified email is that login. The session (default 8 hours, `ADMIN_OIDC_SESSION_HOURS`) is bound to the login. For the HTTPS redirect and the Secure cookie, node-control also serves the console at `https://<ADMIN_CONSOLE_NAME>` (default `console.<SERVE_ZONE>`) on its tailnet address, port 443, with the serve certificate, so serve must be on. The name resolves through the serve DNS answers. Routes: `/auth/login`, `/auth/callback`, `/auth/me`, `POST /auth/logout`.
+- The compose edge can keep the funnel record `*.<FUNNEL_DOMAIN>` on its public address with the Caddy
+  `dynamic_dns` plugin: `FUNNEL_DDNS` is `route53`, `cloudflare`, `googleclouddns` or `rfc2136` (#384). It uses the
+  DNS-01 credentials of the edge. A Go e2e test runs the `rfc2136` snippet against BIND (`tests/e2e`).
+- node-control `FUNNEL_DNS_CHECK=lookup`: it looks the funnel record up and shows its status, with no DNS credentials.
+
+- ingress-agent: a path check from the network of a bridge to the control host, off unless
+  `INGRESS_PATHCHECK_TARGET` is set (role: `ingress_pathcheck_target`). Every 15 minutes (with jitter) it probes DNS,
+  TCP, TLS with and without the server name, the headscale health path, the DERP upgrade and STUN. It reads the
+  bridge's own `tailscale status`. Optionally it times a transfer against a reference host within a daily byte budget.
+  It classifies the run (`ok`, `ip-blocked`, `sni-blocked`, `derp-blocked`, `throttled`, `stalled`, `udp-blocked`,
+  ...) and serves it with a 24-hour history at `GET /v1/pathcheck`. node-control shows a "Bridge paths" line on the
+  overview and an Attention item for a bridge with the same bad class in two runs in a row. It collects the data for
+  the decision about wrapping the edge-to-central traffic; it changes no traffic and opens no port.
+
+### Changed
+
+- exit-node (#394): `TAILSCALE_AUTH_KEY` is for the first login only. With a valid node state the node logs in without it, so a one-time key works and a reusable key is no longer needed. The key goes to tailscale through a 0600 file that is removed after the login; it is not on a command line or in the environment of `tailscaled`. A used or expired key with no state no longer loops on the login: the node logs one clear error, waits, and the health check answers 503. A Go e2e test runs the image against a real headscale (`make test-exit-node-key-e2e`).
+- Shell scripts: `set -eu` (bash: `set -euo pipefail`) in every production and helper script (#368). This covers the exit node (`start.sh`, `health.sh`), the tailguard watchdogs, the session entrypoint of the task runner, `fleet-run.sh`, `release-preflight.sh`, `smoke-test.sh` and the node-control helpers. Each command that may fail in normal work is guarded, so the behaviour stays the same: a failed probe is still a failed check, and a watchdog loop never stops on one error. `start.sh` now stops at once with a clear message when `HEADSCALE_LOGIN_SERVER` or `TAILSCALE_AUTH_KEY` is not set. `make lint` runs the new check `scripts/check-set-eu.sh` (ADR 0002 rule 8). Its allow list holds the 45 test harnesses that #382 moves to bats-core and Go.
+
+### Deprecated
+
+- task-runner role: `task_runner_session_enabled` (#324). Use `task_runner_roles: [run, session]`. It still works and is removed before 1.0.0.
+- node-control `FUNNEL_DNS_PROVIDER` (and `FUNNEL_DNS_ZONE`, `FUNNEL_DNS_CLOUDFLARE_TOKEN`). Use `FUNNEL_DDNS` at the
+  edge and `FUNNEL_DNS_CHECK=lookup`. node-control logs a warning at start.
+
 ## 0.20.1 - 2026-11-15
 
 ### Fixed

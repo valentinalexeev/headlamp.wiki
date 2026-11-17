@@ -9,6 +9,8 @@
 - [[0001-aws-exit-nodes-stop-by-scaling-the-group]]
 - [[0002-adopt-a-subset-of-tigerstyle]]
 - [[0003-gateway-api-controller-for-funnel-sidecar]]
+- [[0004-test-frameworks-bats-and-go]]
+- [[0005-policy-map-in-node-control]]
 - [[dns]]
 - [[gcp]]
 - [[images]]
@@ -34,6 +36,7 @@
 **Terraform modules**
 
 - [[terraform-control-host-aws]]
+- [[terraform-control-host-gcp]]
 - [[terraform-exit-node-vm-aws]]
 - [[terraform-exit-node-vm-cloudru]]
 - [[terraform-exit-node-vm-gcp]]
