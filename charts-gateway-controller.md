@@ -107,7 +107,7 @@ route, the sidecar Deployment has 0 replicas.
 3. In node-control, make the service and its key. For the serve class, use the key of a serve service. For the
    funnel class, use a key with the tag `tag:ns-<namespace>`.
 4. Put the key in a Secret, in the namespace of the `Gateway`, with the key `authkey`.
-5. Make the `Gateway` and the `HTTPRoute`. See [examples/gateway-serve.yaml](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/charts/gateway-controller/examples/gateway-serve.yaml).
+5. Make the `Gateway` and the `HTTPRoute`. See [examples/gateway-serve.yaml](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/charts/gateway-controller/examples/gateway-serve.yaml).
 6. Check the status:
 
    ```sh

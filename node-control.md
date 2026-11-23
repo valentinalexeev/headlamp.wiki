@@ -148,7 +148,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -224,6 +224,10 @@ address, port 443. It uses the serve certificate, so the serve module must be on
 `SERVE_CERT_SOURCE=acme`, browsers trust the certificate. With the serve CA, install the CA on the admin devices
 (`/serve/ca.crt`). The name resolves to node-control through the serve DNS answers. Plain `:80` stays as before.
 
+The console on port 443 accepts only the Host `ADMIN_CONSOLE_NAME`. Do not add this name to `ENROLL_ALLOWED_HOSTS`:
+that list applies only to the plain admin listener on port 80. Each other Host gets `400`. At startup, node-control
+logs the host names of each listener (`listener hosts`).
+
 | Variable | Purpose |
 |---|---|
 | `ADMIN_OIDC` | `1` turns on the sign-in and the console on HTTPS. Unset: no change. |
@@ -241,6 +245,63 @@ when. `POST /auth/logout` signs you out at once.
 A grant change on the Access page applies at the next request. A person whom the identity provider removes from a
 group keeps the group until the session ends, at most `ADMIN_OIDC_SESSION_HOURS`. Sessions are in memory: a restart
 of node-control signs everyone out.
+
+#### Sign-in refused
+
+A refused sign-in gets `403` and a page that tells the cause. The log line `admin sign-in refused` has the same cause
+in the field `reason`.
+
+| `reason` | Cause | What to do |
+|---|---|---|
+| `no_email` | The ID token has no email address. | Add the `email` scope or claim to the console client at the identity provider. |
+| `email_not_verified` | The claim `email_verified` is false or missing. | Make the identity provider send `email_verified=true` for the console client. Some providers send `false` by default, for example Authentik with an external source. |
+| `other_account` | The verified email is not the tailnet login. | Sign out of the identity provider and sign in with the account of your tailnet login. The log line shows the other email in the field `email`. The page does not show it. |
+
+### Admin console on HTTPS: checklist
+
+Do these steps to serve the console at `https://<ADMIN_CONSOLE_NAME>` with the OIDC sign-in. Do them in this sequence.
+
+1. Turn on the serve module (`SERVE_DB`, `SERVE_ZONE`) and get its certificate (`SERVE_CERT_SOURCE`). The console
+   uses the serve certificate.
+2. Add the serve zone to the split DNS of `headscale.yaml`, with the tailnet address of node-control. The Serve page
+   shows the line:
+
+   ```yaml
+   dns:
+     nameservers:
+       split:
+         svc.example.com:
+           - 100.64.0.1
+   ```
+
+3. Add a policy rule for the admins to node-control, port 443 (the console) and port 53 (its DNS server):
+
+   ```json
+   {"action": "accept", "src": ["group:admins"], "dst": ["tag:node-control:443", "tag:node-control:53"]}
+   ```
+
+   Add policy tests for it. `examples/compose/control/config/acl.json` has the rule and its tests.
+4. Make a client at the identity provider for the console:
+   - a public client with PKCE, or a confidential client with a secret;
+   - the redirect URL `https://<ADMIN_CONSOLE_NAME>/auth/callback` only;
+   - the scopes `openid email profile groups`, and the claim with the groups;
+   - the claim `email_verified=true` for the email of each admin.
+5. Set the variables of node-control: `ADMIN_OIDC=1`, `ADMIN_OIDC_CLIENT_ID`, `ADMIN_OIDC_ISSUER` (or `OIDC_ISSUER`),
+   and `ADMIN_OIDC_CLIENT_SECRET` for a confidential client. Set `ADMIN_CONSOLE_NAME` if you do not use the default
+   `console.<SERVE_ZONE>`. Do not add the console name to `ENROLL_ALLOWED_HOSTS`.
+6. Restart node-control. Make sure that the log has `console on https` and a `listener hosts` line for `admin-tls`.
+7. On an admin device, reconnect the Tailscale client. macOS uses a new split DNS route only after a reconnect.
+8. Open `https://<ADMIN_CONSOLE_NAME>/auth/login` and sign in. Then open `https://<ADMIN_CONSOLE_NAME>/auth/me`. It
+   shows that you are signed in, and until when.
+
+#### Troubleshooting
+
+| Symptom | Cause | What to do |
+|---|---|---|
+| The console name times out on each device | The policy does not let the admins reach `tag:node-control:53`. The connection opens, and the filter drops the queries. | Add the rule of step 3. |
+| The console name does not resolve on macOS only | The client did not get the new split DNS route. | Reconnect the Tailscale client. |
+| `400 Invalid host header` | The browser uses a name that is not `ADMIN_CONSOLE_NAME`, or node-control is older than 0.21.2. Before 0.21.2, the console name had to be in `ENROLL_ALLOWED_HOSTS`. | Open the console with `ADMIN_CONSOLE_NAME`. On an older release, add the name to `ENROLL_ALLOWED_HOSTS`. |
+| `403` after the sign-in | The sign-in was refused. | See "Sign-in refused". The log line `admin sign-in refused` gives the cause. |
 
 ### No admin configured
 
@@ -448,7 +509,7 @@ permission. It reads the state of all VMs in the project, but it cannot change t
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -551,7 +612,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - Unknown keys are an error.
   - `urltest`: optional. How a device profile chooses between bridges (#313). See "Bridge selection in device profiles".
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -920,7 +981,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -2027,7 +2088,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -2062,7 +2123,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -2283,7 +2344,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.21.1/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)

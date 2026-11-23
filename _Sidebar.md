@@ -48,6 +48,8 @@
 **Other**
 
 - [[UPGRADING]]
+- [[ansible]]
+- [[changelog.d]]
 - [[charts-gateway-controller]]
 - [[charts-tailnet-connector]]
 - [[examples-compose-control]]
