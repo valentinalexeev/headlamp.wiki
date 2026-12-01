@@ -130,7 +130,7 @@ the agent removes expired entries and applies the config again.
 | `INGRESS_EGRESS_SOCKS` | empty: no self-test. `host:port` of the SOCKS port of the exit node (the `socks_listen` of `reality-ingress`, `127.0.0.1:1055`). The role sets it by default (#196) |
 | `INGRESS_EGRESS_URL` | empty: `https://www.gstatic.com/generate_204`. The `https` URL of the self-test. The agent sends one `HEAD` request a minute |
 | `INGRESS_EXIT_DNS` | empty: `https://1.1.1.1/dns-query,https://1.0.0.1/dns-query`. Comma-separated resolvers for the lookups of xray, through `via-exit`. Each is `https://<ipv4>/<path>` or `tcp://<ipv4>[:port]`. A name is not accepted, because its lookup leaves through the local network |
-| `INGRESS_NAME` | unset. Short label of this bridge, `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/apps/ingress-agent/[a-z0-9-]{0,30}[a-z0-9])?$`. Needed for `/v1/info` |
+| `INGRESS_NAME` | unset. Short label of this bridge, `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.22.0/apps/ingress-agent/[a-z0-9-]{0,30}[a-z0-9])?$`. Needed for `/v1/info` |
 | `INGRESS_HOST` | unset. Public DNS name of the bridge (lowercase, no scheme, port or path). Needed for `/v1/info` |
 | `INGRESS_PORT` | `443`. Public port, 1-65535 |
 | `INGRESS_SNI` | `INGRESS_HOST`. Reality server name, same format as the host |
@@ -210,6 +210,9 @@ For example, add this route to the TLS front of the control host:
 Create the file with `head -c 1048576 /dev/urandom > /srv/probe/<random path>/probe.bin`. The reference host must
 also serve a file of the same size or larger. The transfer uses a `Range` request, so a larger file is not read fully.
 
+The compose example of the control host has this route. Set `PATHCHECK_BLOB_PATH` to turn it on. See
+`examples/compose/control/README.md`, "Path check test file".
+
 > **CAUTION:** Keep the daily budget low on a metered uplink. Each transfer reads `INGRESS_PATHCHECK_BLOB_BYTES` from
 > the control host, and the same amount from the reference host.
 
@@ -250,6 +253,10 @@ environment and the same files, so node-control and a running xray see no change
 | Memory with 1,000 credentials | not measured | about 16 to 18 MB | 20 MB or less |
 | Start to the first `/v1/info` answer | not measured | about 60 ms | less than 200 ms |
 | On disk | about 79 MB (Python and packages) | about 6 MB (one binary) | |
+
+The script then starts the agent again with the path check on. A local stub of the control host answers the health,
+DERP and STUN probes and serves a 1 MiB file for the transfer. The script checks the same budget. It also prints the
+peak memory (`VmHWM`) and the CPU time of the process to the end of the first check, which includes the transfer.
 
 ## Tests
 

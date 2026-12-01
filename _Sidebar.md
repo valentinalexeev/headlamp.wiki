@@ -11,6 +11,8 @@
 - [[0003-gateway-api-controller-for-funnel-sidecar]]
 - [[0004-test-frameworks-bats-and-go]]
 - [[0005-policy-map-in-node-control]]
+- [[0006-no-key-route-for-tagged-nodes]]
+- [[0007-trusted-email-domains-for-admin-sign-in]]
 - [[dns]]
 - [[gcp]]
 - [[images]]
@@ -30,6 +32,7 @@
 - [[role-ingress-agent]]
 - [[role-reality-ingress]]
 - [[role-ssh-ca]]
+- [[role-tailguard]]
 - [[role-tailscale-userspace-socks]]
 - [[role-task-runner]]
 

@@ -59,6 +59,8 @@ service account needs `roles/secretmanager.secretAccessor` on each secret. A tra
 | `HEADSCALE_API_KEY` | Secret. It lists nodes for discovery and for the tailnet status. Without it, `/tailnet/status` answers `not_configured` and only explicitly configured nodes exist. |
 | `TAILSCALE_AUTH_KEY` | Secret. The pre-auth key for the tailnet identity of this app. The tags come from the key, not from the client. |
 | `TAILNET_HOSTNAME` | The name on the tailnet. The default is `node-control`. |
+| `TAILNET_INFRA_NODES` | Optional. Node names, comma-separated, that count as infrastructure for the expiry warnings, besides nodes that advertise routes. See "Expiry warnings". |
+| `TAILNET_RECOVERY_KEY_TAGS` | Optional. The tags of the recovery keys, comma-separated. The default is `tag:exit,tag:tailguard`. `off` turns the key warning off. See "Expiry warnings". |
 | `TSNET_VERBOSE` | `1` forwards the logs of the embedded tailscale node (a large quantity of log lines). By default, the app logs only messages for users, such as the login URL. At start, the app waits up to 60 s for the node to join the tailnet. If the node cannot join (bad auth key, control server not reachable), the app exits with a non-zero code. |
 | `REDIS_URL` | Secret (never in a plain config file such as `fly.toml`). The plain `redis://` URL of the shared Redis on a private network. **Percent-encode the password** if it has `/`, `?`, `#` or `@` (#217). A base64 password often has `/`, and then the URL does not parse: `python3 -c 'import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=""))' "$PW"`. Or make the password with `openssl rand -hex 32`, which has none of these. When it is set, the tailscale state is in Redis, not in a file (see "Tailscale state"). When it is not set, the state is in a file under `/var/lib/tailscale`, as before. |
 | `REDIS_CA_FILE` | Optional. A PEM file with the CA certificates that a `rediss://` `REDIS_URL` must chain to, instead of the system roots. Memorystore for Redis with in-transit encryption has its own server CA: download it (`gcloud redis instances describe ... --format='value(serverCaCerts[0].cert)'`) and set this. A file that does not read or has no certificate stops the start. |
@@ -148,7 +150,7 @@ Three sources add up:
    one feature. They keep working.
 
 An example file is in
-[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/examples/private-repo/fly/node-control/admin.example.json):
+[`examples/private-repo/fly/node-control/admin.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.22.0/examples/private-repo/fly/node-control/admin.example.json):
 
 ```json
 {
@@ -238,6 +240,13 @@ logs the host names of each listener (`listener hosts`).
 | `ADMIN_OIDC_GROUPS_CLAIM` | The claim with the groups. The default is `OIDC_GROUPS_CLAIM`, then `groups`. |
 | `ADMIN_OIDC_SCOPES` | The scopes. The default is `openid email profile groups`. |
 | `ADMIN_OIDC_SESSION_HOURS` | The session length, 1 to 24. The default is 8. There is no refresh: sign in again after it. |
+| `ADMIN_OIDC_REQUIRED` | `1` (the default): the console on HTTPS needs the sign-in. `0`: the sign-in only adds groups, as before 0.22.0. See "Required sign-in". |
+| `ADMIN_OIDC_IDLE_MINUTES` | With the required sign-in: a session ends after this many minutes without a request, 5 to 480. The default is 30. |
+| `ADMIN_OIDC_TRUSTED_EMAIL_DOMAINS` | Optional. A comma list of email domains, for example `example.com,corp.example.com`. Unset: off. See "Trusted email domains". |
+| `ADMIN_OIDC_REAUTH` | `1`: a sensitive route asks for a new sign-in. It needs `ADMIN_OIDC_REQUIRED=1`. `0` or unset (the default): off. See "Re-authentication for sensitive operations". |
+| `ADMIN_OIDC_REAUTH_MINUTES` | With `ADMIN_OIDC_REAUTH=1`: the maximum age of the sign-in for a sensitive route, 1 to 60 minutes. The default is 3. |
+| `ADMIN_OIDC_REAUTH_UNPROVEN` | With `ADMIN_OIDC_REAUTH=1`: what node-control does when the identity provider does not prove the new sign-in. `logout` (the default): refuse the sign-in and end the session. `warn`: accept the sign-in and write a warning in the log. |
+| `ADMIN_OIDC_REAUTH_ROUTES` | Optional. A comma list of route patterns that changes the sensitive routes. A pattern adds a route. A pattern with `-` before it removes a route. Example: `POST /nodes/{id}/start,-POST /policy/apply`. |
 
 To sign in, open `https://<ADMIN_CONSOLE_NAME>/auth/login`. `GET /auth/me` shows whether you are signed in, and until
 when. `POST /auth/logout` signs you out at once.
@@ -245,6 +254,31 @@ when. `POST /auth/logout` signs you out at once.
 A grant change on the Access page applies at the next request. A person whom the identity provider removes from a
 group keeps the group until the session ends, at most `ADMIN_OIDC_SESSION_HOURS`. Sessions are in memory: a restart
 of node-control signs everyone out.
+
+#### Trusted email domains
+
+The sign-in needs `email_verified=true` in the ID token. Some identity providers send `false` or no claim. The best
+fix is a mapping at the identity provider:
+
+- Authentik: add a scope mapping to the console client that returns `email_verified: True`. For example
+  `return {"email": request.user.email, "email_verified": True}`.
+- Keycloak: in the user, turn on "Email verified". Or, for users from an identity provider or LDAP, turn on "Trust
+  Email" in that provider. The default `email` client scope then sends `email_verified=true`.
+- Microsoft Entra ID: the ID token has no `email_verified`. Add the optional claim `email` to the app registration.
+  Then use `ADMIN_OIDC_TRUSTED_EMAIL_DOMAINS` for your verified tenant domains.
+
+If you cannot change the identity provider, set `ADMIN_OIDC_TRUSTED_EMAIL_DOMAINS`. An email in one of these domains
+then counts as verified when `email_verified` is false or missing. The rules:
+
+- The domain is the part after the last `@`. The match is exact and does not use case. A subdomain does not match:
+  list it on its own.
+- The email must still be the tailnet login. A different email is refused with `other_account`, also when it is
+  verified.
+- At start, node-control logs `admin sign-in trusts email domain without email_verified` once for each domain.
+
+**Warning:** trust a domain only when nobody can sign in at the identity provider with an address there without
+owning the mailbox. For example, users must not be able to type their own email at registration, and no external
+source may bring in addresses of that domain. Otherwise a person can take the tailnet login of an admin.
 
 #### Sign-in refused
 
@@ -254,8 +288,89 @@ in the field `reason`.
 | `reason` | Cause | What to do |
 |---|---|---|
 | `no_email` | The ID token has no email address. | Add the `email` scope or claim to the console client at the identity provider. |
-| `email_not_verified` | The claim `email_verified` is false or missing. | Make the identity provider send `email_verified=true` for the console client. Some providers send `false` by default, for example Authentik with an external source. |
+| `email_not_verified` | The claim `email_verified` is false or missing. | Make the identity provider send `email_verified=true` for the console client. Some providers send `false` by default, for example Authentik with an external source. If you cannot, and the domain is safe, add it to `ADMIN_OIDC_TRUSTED_EMAIL_DOMAINS` (see "Trusted email domains"). |
 | `other_account` | The verified email is not the tailnet login. | Sign out of the identity provider and sign in with the account of your tailnet login. The log line shows the other email in the field `email`. The page does not show it. |
+
+#### Required sign-in
+
+`ADMIN_OIDC_REQUIRED=1` is the default with `ADMIN_OIDC=1` (#448). Then the console on HTTPS needs two factors on
+each request. The first is the tailnet login of a person, not a tagged node. The second is a session of the same login.
+
+- Each route on port 443 needs both, except `/auth/*` (the sign-in) and `/healthz`.
+- A page load without a session goes to `/auth/login?next=<page>`. After the sign-in, the browser opens the page
+  again. `next` accepts only a path on the console. Other values open `/`.
+- An API call without a session gets `401` with a JSON body. A session of another tailnet login gets `403`.
+- A session ends at its expiry (`ADMIN_OIDC_SESSION_HOURS`) or after `ADMIN_OIDC_IDLE_MINUTES` without a request.
+  Each request with the session cookie resets the idle timer. Then the next page load goes to the sign-in again.
+- Without a session, the login has no role on port 443. This includes the logins of `ADMIN_USERS`.
+- The top bar shows "Sign in", or "Signed in as <login> (expires <time>)" and "Sign out".
+
+With `ADMIN_OIDC_REQUIRED=0`, the console works as before 0.22.0: the tailnet login alone gets its roles, and the
+sign-in only adds the groups. There is no idle timeout.
+
+#### Re-authentication for sensitive operations
+
+With `ADMIN_OIDC_REAUTH=1` (#469), a sensitive route on port 443 needs a recent sign-in, not only a session. Recent
+means not older than `ADMIN_OIDC_REAUTH_MINUTES` (default 3). The time of the sign-in is the claim `auth_time` of the
+ID token.
+
+These routes are sensitive by default:
+
+| Area | Routes |
+|---|---|
+| Keys | `POST /enroll/devices/{id}/rotate-secret`, `GET` and `POST /funnel/namespaces/{name}/keys`, `POST /serve/services/{id}/keys` |
+| Grants and roles | `POST /admin/grants`, `PUT` and `DELETE /admin/roles/{name}`, `POST /admin/import`, `POST /enroll/tailnet-grants/*` (mode, targets, subject, convert), `DELETE /enroll/tailnet-grants/targets/{name}`, `POST /enroll/ingresses/{name}/approve`, `POST /enroll/invites` |
+| Policy | `POST /policy/apply`, `POST /policy/revert/{id}`, `POST /enroll/tailnet-acl`, `POST /enroll/selection/apply` |
+| Secrets | `GET` and `PUT /tasks/secrets` |
+
+`POST /policy/confirm` and `POST /policy/revert-now` are not sensitive. Thus a policy change can always be confirmed
+or reverted. To change the list, use `ADMIN_OIDC_REAUTH_ROUTES`. node-control does not start if a pattern in that
+setting is not an admin route. It also does not start if the route has no permission check.
+
+When the sign-in is too old:
+
+- A page load goes to `/auth/login?reauth=1&next=<page>`.
+- An API call gets `401` with a JSON body. The body has `"reauth": true` and the sign-in link in `login`. node-control
+  does not do the operation. After the sign-in, do the operation again.
+- The log has `admin re-authentication required`.
+
+The new sign-in sends `prompt=login` and `max_age` to the identity provider. A correct identity provider then asks for
+the password (or other factor) again, and sends a new `auth_time`. Then node-control replaces the session.
+
+Some identity providers do not obey `max_age`, or do not send `auth_time`. Then the new sign-in is not proven.
+`ADMIN_OIDC_REAUTH_UNPROVEN` sets what node-control does:
+
+| Value | Result | Log line (`reason` field) |
+|---|---|---|
+| `logout` (the default) | The sign-in gets `403`. The session ends and you are signed out. | `admin re-authentication refused` (`no_auth_time` or `auth_time_old`) |
+| `warn` | The sign-in is accepted as recent. | `admin re-authentication not proven by the IdP, accepted` (the same reasons) |
+
+**Warning:** with `warn`, a sensitive route does not get a new sign-in from such an identity provider. Use `warn` only
+for a short time, until the identity provider sends `auth_time`.
+
+`GET /auth/me` shows `reauth_minutes`, and `fresh_until`: the time when a sensitive route asks for a new sign-in
+again. The break-glass listener on port 80 does not ask for re-authentication.
+
+#### Break-glass listener
+
+The plain admin listener on port 80 does not change. It does not ask for the sign-in. The logins of `ADMIN_USERS` and
+the other grants by login use it with one factor: the tailnet login. Use it when the identity provider is down.
+Restrict it in the tailnet policy to the owners' devices, or block port 80 for the admins and open it only in an
+emergency.
+
+#### Threat model of the console sign-in
+
+- A stolen or lost admin device that is still on the tailnet does not open the console on HTTPS. The thief also
+  needs the identity provider account. An open browser session ends after `ADMIN_OIDC_IDLE_MINUTES` without use.
+- A stolen session cookie does not work on a device with another tailnet login (`403`).
+- The session id is 256 random bits. The server keeps only its hash. The cookie is `__Host-`, `Secure`, `HttpOnly`
+  and `SameSite=Strict`. Sessions are in memory: a restart ends all of them.
+- `next` is not an open redirect: an absolute URL, `//host`, a backslash and control characters open `/`.
+- The break-glass listener on port 80 has one factor. Anyone with the tailnet login of an owner and access to port 80
+  in the tailnet policy has the console.
+- Without `ADMIN_OIDC_REAUTH=1`, sensitive operations do not ask for a new sign-in during the session. With it, a
+  person who gets an open browser session still needs the identity provider account for a sensitive operation (see
+  "Re-authentication for sensitive operations").
 
 ### Admin console on HTTPS: checklist
 
@@ -509,7 +624,7 @@ permission. It reads the state of all VMs in the project, but it cannot change t
 
 ### Optional overrides: `nodes.json`
 
-The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
+The file is optional. Files from the Python version continue to work. Start from [`testdata/nodes.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.22.0/apps/node-control/testdata/nodes.example.json). The image has no `nodes.json` (the page then uses the default title). Lay your file over `app/` at deploy time.
 
 - `title`, `subtitle`: the page heading.
 - `nodes.<id>`: an override for a discovered node, or an explicit node. Explicit blocks win over discovery. Keys:
@@ -530,10 +645,70 @@ The file is optional. Files from the Python version continue to work. Start from
 - `aliases`: `{"old-id": "node-name"}`, so that bookmarks and scripts with an old id continue to work.
 - `tailnetTrack`: extra headscale names to include in `/tailnet/status`.
 
+## Expiry warnings
+
+node-control reads the expiry of the headscale nodes and pre-auth keys (#400). It shows these attention items on the
+Overview:
+
+| Item | When | Level |
+|---|---|---|
+| A node expires | The node expires in 14 days or less, or it has expired. | `waiting` for a tagged or infrastructure node, `info` for other nodes |
+| An infrastructure node has an expiry date | An untagged infrastructure node has an expiry date, also more than 14 days away. | `waiting` |
+| A recovery key expires | The newest reusable key of a recovery tag expires in 14 days or less, or it has expired. | `waiting` |
+
+The rules:
+
+- A node or key that never expires gives no item.
+- An untagged node is infrastructure when it advertises an exit node or routes, or when `TAILNET_INFRA_NODES` names it.
+  No person logs such a node in again. Register it with a tagged pre-auth key, because tagged nodes never expire.
+- For each tag in `TAILNET_RECOVERY_KEY_TAGS`, only the newest reusable key that is not ephemeral counts. Thus an old
+  key that a rotation replaced gives no item. One-time and ephemeral keys give no item.
+- The Overview shows 20 node items at most, the nearest expiry first.
+- A new expiry date or a new key ends an acknowledgement.
+- The items have the same viewers as the warning about the headscale API key.
+- If headscale does not answer, the module shows no expiry items. It changes nothing in headscale.
+
+With login through OIDC, headscale can give personal devices an expiry date. Then each such device gives an `info`
+item near its expiry. You can acknowledge these items.
+
+## Expire a node
+
+Use this action when the identity of a node is possibly compromised (#401). The section "Tailnet nodes" on the Nodes
+page lists every headscale node: its name, its tags and its tailnet state. Only a caller with the nodes admin level
+sees the section. A tagged caller gets 403.
+
+When you expire a node, node-control does these steps:
+
+1. It expires the node in headscale. The node goes off the tailnet at once.
+2. If the node registered with a reusable pre-auth key that is still valid, it expires that key too. Thus that key
+   cannot register the node again.
+3. It writes the admin, the node and the time in the audit log (action `node.expire`). The Activity page shows the
+   entry.
+
+After this, the node can join the tailnet again only with a new one-time key ("Add a node"). node-control does not
+delete the node record. To delete it, use headscale.
+
+To expire a node, do these steps:
+
+1. Open the Nodes page.
+2. In "Tailnet nodes", find the node and click **Expire node**.
+3. Read what stops. For example, the WireGuard peers of a tailguard node or the clients of a bridge stop.
+4. Click the button with the name of the node, for example **Expire relay-1**.
+
+> **CAUTION:** Do not expire the node of node-control (`tag:node-control`). If you do, the console stops until you
+> register node-control again.
+
+If headscale does not expire the reusable key, the page shows an error with the key id. Expire that key in headscale.
+
+API: `GET /nodes/tailnet.json` lists the nodes, with `id` (a string), `name`, `tags`, `online`, `last_seen` and
+`consequence`. `POST /nodes/tailnet/{hsid}/expire` with the body `{"name": "<name>"}` expires one node. The name must
+be the current name of the node with that id, else the answer is 409. Both routes need nodes admin.
+
 ## API
 
 - Pages: `GET /` (Overview) · `GET /nodes` · `GET /activity` · `GET /fleet`.
 - Nodes: `GET /nodes.json` · `GET /status` · `GET /nodes/{id}/status` · `POST /nodes/{id}/start` · `POST /nodes/{id}/stop`.
+- Tailnet nodes (admin): `GET /nodes/tailnet.json` · `POST /nodes/tailnet/{hsid}/expire` (see "Expire a node").
 - Other: `GET /fleet.json` · `GET /tailnet/status` · `GET /healthz`.
 
 With `ENROLL_DB` or `ENROLL_REDIS=1`, these are also available: the `/enroll` admin pages and API on `:80`, and the public `/e/<token>` and `/sub/<secret>` on `:8081`.
@@ -612,7 +787,7 @@ The file gives one or more bridge nodes. Each entry is a bridge host with its ow
   - Unknown keys are an error.
   - `urltest`: optional. How a device profile chooses between bridges (#313). See "Bridge selection in device profiles".
 - Required keys of each entry:
-  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
+  - `name`: `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.22.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`, unique.
   - `host`: a unique DNS name.
   - `public_key`.
   - `short_id`.
@@ -761,6 +936,17 @@ path from the bridge network to the control host (`GET /v1/pathcheck`, "Path che
 agent reports it, the overview shows the system line "Bridge paths". The line counts the bridges that reach the control
 host cleanly, and the bridges of each other class. `GET /enroll/ingresses` has the result of each bridge in `pathcheck`.
 
+On the Nodes page, the detail of a bridge shows its path check under "Path to the control host" (#424):
+
+- The class of the last run and, for a bad class, what it means.
+- Since when the class has been the same, and the number of runs in a row with this class.
+- The count of each class over the history of the agent (24 hours).
+- The findings of the last run, each with what it means.
+
+`GET /enroll/ingresses` gives the text of each class in `pathcheck_text`. The page shows a class only when its name
+has 1 to 32 lowercase letters and hyphens and starts with a letter. It gets the text of the class from node-control. Thus a bridge host
+cannot put text into the console. A class that node-control does not know shows by name only.
+
 A bridge with the same bad class in two runs in a row gets an Attention item. The title is "`<bridge>`: path to the
 control host is `<class>`". A class that cuts the bridge from the tailnet gives a critical item. `throttled`,
 `stalled`, `transfer-failed`, `udp-blocked`, `derp-only` and `edge-uplink-bad` give an info item.
@@ -809,7 +995,21 @@ A **grant** gives one subject one target on one bridge. The subject is one of th
 
 - A device.
 - An owner. The grant applies to all devices of the owner, also to devices that the owner enrols later.
-- A group (`group:<name>`). node-control keeps the grant, but it gives no access until node-control knows the group of the device owner (OIDC enrolment, #102). The bridge page shows it as "not resolved".
+- A group (`group:<name>`). The grant applies to the devices of each OIDC-enrolled person who is in the group now. It needs `OIDC_GROUP_GRANT_HOURS` (see "Group grants"). Without it, node-control keeps the grant, but the grant gives no access, and the bridge page shows it as "not resolved".
+
+#### Group grants
+
+With `OIDC_GROUP_GRANT_HOURS` set to a value N that is more than 0 (#461), node-control resolves the grants to `group:<name>`:
+
+- At each sign-in on `/me`, node-control stores the values of the groups claim (`OIDC_GROUPS_CLAIM`) with the person. With `OIDC_ALLOWED_GROUPS`, it stores only the allowed values. It stores at most 64 values.
+- Each re-check at the identity provider (`OIDC_RECHECK_MINUTES`) stores the groups again, if the answer has an ID token. An answer without an ID token does not change the stored groups.
+- A grant to `group:<name>` matches a device when the owner of the device (`oidc:<subject>`) has the value `<name>` in the stored groups. A grant subject without the `group:` prefix also matches the bare value.
+- The stored groups stop counting when they are older than N hours. They also stop when the person signs out on `/me`, or when an administrator locks the person. After a sign-out, only a new sign-in stores the groups again. Thus a person who leaves the group loses the access at the next re-check, or N hours after the last sign-in or re-check.
+- The bridges get the change at the next sync, at most 5 minutes later.
+
+The bridge page shows each group grant with the number of active devices whose owner is in the group now.
+
+NOTE: A person without a refresh token is not checked again. The groups of this person stop counting N hours after the sign-in. The person must sign in on `/me` again to keep the access.
 
 The bridge sees only credential uuids and opaque group ids. It never sees device names, owners or target names.
 
@@ -852,7 +1052,7 @@ To read the grants, a user needs `enroll.view`. To change them, a user needs `en
 
 | Request | Body | Effect |
 |---|---|---|
-| `GET /enroll/tailnet-grants` | | Targets, grants, and for each bridge the mode, the groups with their status, and the subjects that are not resolved. |
+| `GET /enroll/tailnet-grants` | | Targets, grants, and for each bridge the mode, the groups with their status, the group subjects with their number of matching devices (`resolved`), and the subjects that are not resolved (`unresolved`). |
 | `POST /enroll/tailnet-grants/mode` | `{"bridge", "mode"}` | Sets `tailnet_access` of the bridge in the console. This value overrides `enroll.json`. |
 | `POST /enroll/tailnet-grants/targets` | `{"name", "dst"}` | Adds or changes a console target. |
 | `DELETE /enroll/tailnet-grants/targets/{name}` | `{}` | Removes a console target and its grants. |
@@ -919,9 +1119,42 @@ The counters reset when xray restarts (the agent restarts it whenever the creden
 (unix seconds, 0 = never). SQLite databases get the columns on open. Redis device records without them read as
 0. JSON and SQLite exports and imports carry them.
 
+The device drawer: click a device name on the Devices page. `GET /enroll/devices/{id}` gives the data. It has no
+connection log and no client address. It shows:
+
+| Part | Contents |
+|---|---|
+| Profile | The first and the last download, and the format of the last download (`profile_format`) |
+| Bridges | For each bridge: the traffic of the device, and the credential state |
+| Tailnet devices | For a self-enrolled person only: the headscale nodes of the person (name, online, last seen) |
+| Timeline | Created, link issued, link used, profile downloaded, last traffic, extended, revoked |
+
+The credential state is `current` when the bridge accepted a push read after the last create, extend or revoke of
+the device. It is `pending` when it did not, or when the sync of the bridge is pending. It is `unknown` when the bridge
+accepted no push after the start of node-control. Each device has the columns `profile_format`, `created_at`,
+`invited_at`, `extended_at` and `revoked_at`. A device made before these columns has 0 in them, and the drawer shows
+no time for these events.
+
 The **Traffic** column shows the counters since each bridge last restarted them (on a credential change). It is
-marked **Traffic\*** (partial) when a bridge did not answer, so an empty value means no traffic only when all
+marked **Traffic (partial)** when a bridge did not answer, so an empty value means no traffic only when all
 bridges answered (#436).
+
+Above the table, the **Bridges** strip has one line for each bridge (#438). Use it to find out if the problem of a
+user is a bridge problem. Each line shows:
+
+- The sync: in sync, or pending with the reason and the start time.
+- The agent: if it answered the traffic read of this page load, and the time of its last answer. An answer is a
+  traffic read or a push. The node-control service keeps this time in memory only. After a restart, the time is
+  empty until the agent answers.
+- The egress self-test (#196): OK, the error, or "not reported".
+- The class of the path check (#411): `ok`, the bad class, or "off".
+
+A line is red when the sync is pending, the agent did not answer or the egress self-test fails. A line is amber
+when the path check gives a class that is not `ok`. The strip shows no connection log and no client addresses.
+
+`GET /enroll/devices` gives the same data in `bridges`, with one object for each bridge. Each object has `name`,
+`sync`, `answered`, `last_answer`, `egress` and `pathcheck`. `last_answer` is in unix seconds (0 = none). `egress`
+and `pathcheck` are `null` when the agent does not report them.
 
 The buttons of a row depend on its state, so the page shows no useless button:
 
@@ -958,7 +1191,7 @@ Every bridge has its own sync state and gets its own credential set (the derived
 
 > **WARNING:** Do not think that a revocation is complete while a bridge is behind. A revocation never blocks on an unreachable bridge. Until that bridge is back, the revoked credential still works there. The banner and the per-bridge rows tell you which bridge.
 
-node-control merges traffic figures for each device across the bridges. When a bridge with a pending sync answered nothing, `stats_partial` is `true` and the page marks the column `Traffic*`: the numbers are a lower bound.
+node-control merges traffic figures for each device across the bridges. When a bridge with a pending sync answered nothing, `stats_partial` is `true` and the page marks the column `Traffic (partial)`: the numbers are a lower bound.
 
 ### Discovered bridges, approval and slow agents
 
@@ -981,7 +1214,7 @@ To add a bridge, do these steps:
 1. Deploy the host with the `reality-ingress` and `ingress-agent` roles.
 2. Give its agent its own token, and set the `INGRESS_*` values so that `/v1/info` answers.
 3. Make sure that its front serves `link_host` (see "Compromised bridge").
-4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
+4. Register the node in headscale with `tag:ingress` and a name that fits `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.22.0/apps/node-control/[a-z0-9-]{0,30}[a-z0-9])?$`. This name becomes the bridge name.
 5. Pin the name with `headscale nodes rename <id> <name>`. Use a name that the hostname of the machine does not produce. Otherwise, headscale follows a hostname change. `headscale nodes list` shows the id, addresses and names.
 6. Set the token as a secret with the name `AGENT_TOKEN_<NAME>` and redeploy node-control. Alternatively, use an `enroll.json` entry (see above), which needs no approval.
 7. Open `/enroll`. The bridge shows as `pending`, with these values:
@@ -1187,17 +1420,48 @@ The Devices page (#287) shows one tree. Each row of the first level is one of th
 
 - A person who enrolled themselves through the identity provider. The row shows the email, the state, and the last sign-in. It has **Lock** or **Unlock**, and **Invite device**.
 - An owner that an operator typed when they enrolled a device. The row has no lock: the owner is only a label.
-- "Invited, not signed in yet": the waiting invitations for emails that have no person yet.
+- "Invited, not signed in yet": the waiting invitations for emails that have no person and no owner yet.
 
-Open a row to see its devices and its invitations. A device row has the same columns and actions as before (**New link**, **Extend**, **Revoke**, **Delete**). An invitation row shows its state, its end date and who made it, with **Withdraw** while it waits.
+Each person has one row (#440):
 
-- A closed row shows its counts: devices, how many need attention, and waiting invitations.
-- The filters (**Active**, **Expiring soon**, **Not set up**, **Revoked**, **All**) apply to the devices. A waiting invitation shows under **Active** and **All**. A used, expired or withdrawn invitation shows only under **All**.
-- The row of a person or an owner shows **last connected**: the newest traffic of its devices. The last sign-in to
-  the self-service page is in the hover text only, because it is not a connection.
+- An owner that an operator typed can be the email of a person (the letter case can be different). Then its devices
+  are in the row of that person. Each of these devices shows "enrolled by an admin", because **Lock** does not revoke it.
+- A waiting invitation for the email of an owner that an operator typed is in the row of that owner.
+
+Open a row to see its devices and its invitations. A device row has the actions as before (**New link**, **Extend**, **Revoke**, **Delete**). An invitation row shows its state and its end date, with **Withdraw** while it waits. The hover text of an invitation shows who made it.
+
+- The table has no **Owner** column (#440). The row of the person or the owner gives the owner. The hover text of
+  the device name shows the stored owner.
+- The **Expires** column shows the days to the expiry, for example "in 84 days", "today" or "3 days ago". The hover
+  text shows the date.
+- Two or more devices in one row can have the same name (the letter case is not important). Then each of them
+  shows the count, for example "2 with this name". Rename or revoke the device that is not in use.
+
+- The row of a person or an owner shows its counts (#439), for example `2 devices · 1 connected today · 1 not set up`.
+  The counts include all the devices of the row that are not revoked, with all filters. They also show how many
+  devices need help, expire soon or are expired, and the waiting invitations. "Connected today" means traffic in the
+  last 24 hours.
+- When no device of the row connected today, the row shows **last connected**: the newest traffic of its devices. The
+  last sign-in to the self-service page is in the hover text only, because it is not a connection.
+- Use the filters to find devices that have a problem (#439). The filters apply to the devices:
+
+  | Filter | Devices that it shows |
+  |---|---|
+  | **Needs help** (default) | Devices that are set up but have no traffic yet. Also devices that had traffic, but not in the last 7 days. A revoked device is not included. |
+  | **Active** | All devices that are not revoked (#440). |
+  | **Expiring soon** | Devices that expire in 7 days or less. |
+  | **Not set up** | Devices that are not expired and that no app has the profile of. |
+  | **Revoked** | Revoked devices. |
+  | **All** | All devices, also revoked devices, and all invitations. |
+
+- A waiting invitation shows under **Active** and **All**. A used, expired or withdrawn invitation shows only under
+  **All**. The other filters show no invitations.
+- A link with an unknown filter opens **Needs help**.
+- A device row that had no traffic for more than 7 days shows `No traffic for N days`.
 - The table has no **Client** column (#436). For a device made on the self-service page, the stored client is
   always `sing-box`: the person picks the app later.
-- The search box finds people, owners, device names and invitation emails, and opens the rows that it finds.
+- The search box finds people, the email of a person, owners, device names and invitation emails, and opens the rows
+  that it finds. To examine the devices of one person, use **All** and type the email of the person.
 - The open rows are in the URL (`?open=`). A reload and the refresh keep them.
 - Without self-enrolment, the tree has only the owners and their devices.
 
@@ -1304,7 +1568,7 @@ The command palette (`Ctrl/Cmd+K`, or the search button) filters these in the br
 
 ### The enrolment audit log
 
-With enrolment on, the app records device and node actions as `core.AuditEntry` (`at`, `actor`, `action`, `detail`) in the enrolment backend. The actions are `device.create`, `device.link`, `device.revoke`, `device.delete`, `device.extend`, `device.rotate_secret`, `bridge.approve`, `bridge.unapprove`, `selection.preview`, `selection.apply`, `selection.revert`, and node start and stop. The backend location is the `audit` table in SQLite, or the list `<prefix>:audit` in Redis.
+With enrolment on, the app records device and node actions as `core.AuditEntry` (`at`, `actor`, `action`, `detail`) in the enrolment backend. The actions are `device.create`, `device.link`, `device.revoke`, `device.delete`, `device.extend`, `device.rotate_secret`, `bridge.approve`, `bridge.unapprove`, `bridge.push`, `selection.preview`, `selection.apply`, `selection.revert`, and node start and stop. The backend location is the `audit` table in SQLite, or the list `<prefix>:audit` in Redis.
 
 The log has a limit of **1000** entries, newest first. The app drops older entries when it writes new ones. It also records acknowledgements here (`attention.acknowledge`, `attention.unacknowledge`). The detail holds names and dates only, never a link, key or subscription URL. The app cuts each field to a fixed length. A failure to write an entry goes to the log and never fails the action.
 
@@ -1355,6 +1619,7 @@ Set `OIDC_ISSUER` to turn it on. It needs:
 | `OIDC_SESSION_MINUTES` | The browser session, 5 to 1440 minutes. The default is 480. |
 | `OIDC_EXTEND_WINDOW_DAYS` | Self-extend (#301): a person can extend their own device on `/me` in the last N days before it expires, 0 to 365. The default is 0: off. |
 | `OIDC_EXTEND_GRACE_DAYS` | Self-extend: also up to N days after the expiry, 0 to 365. The default is 0. |
+| `OIDC_GROUP_GRANT_HOURS` | Group grants (#461): the tailnet grants to `group:<name>` match the stored groups of the owner while they are at most N hours old, 0 to 720. N must be more than `OIDC_RECHECK_MINUTES`. The default is 0: off, and group grants give no access. See "Group grants". |
 | `OIDC_INVITE_ONLY` | `true` or `false`. The default is `false`. With `true`, a person can add a device only with an invitation: `/me` has no "Add a device" form, and node-control refuses the form with 403. With `false`, the form stays, as before. Invitations work with both values. |
 | `OIDC_INVITE_REQUIRE_VERIFIED` | `true` or `false`. The default is `true`: an invitation makes a device only when the ID token has `email_verified` set to `true`. Set `false` only when your identity provider does not send the claim and people cannot change the email of their account. See "Invitations". |
 | `ENROLL_CLIENT_ICON_DIR` | Optional. A directory with the app icons of the app picker: `<id>.svg`, `<id>.png` or `<id>.webp` for each `id` of the catalog, 64 KiB or less for each file. node-control reads the files at start and ignores other files. Without an icon, the button shows the first letter of the app. This repository has no app icons, because they are the marks of their makers. Keep the icons in your private repo and lay them over the app. |
@@ -1368,6 +1633,12 @@ Set `OIDC_ISSUER` to turn it on. It needs:
 5. The person selects the button of the installed app. The app opens and adds the profile.
 
 The page lists the person's devices. For each active device, **Add to an app** opens the app picker again. The person can revoke an own device. The front of the link host must proxy `/me`, `/me/*`, `/oidc/*` and `/i/*` to `:8081` of node-control, as it does for `/e/` and `/sub/`. A bridge front with another name can serve these pages too: `/me`, `/oidc/login` and `/i/<token>` send the browser to `link_host`, where the sign-in runs (#270). The redirect URL at the identity provider and the cookies of the sign-in are on `link_host` only.
+
+### Last active
+
+The device table on `/me` has a "Last active" column (#450). It shows the later of two stored times: the last time the traffic counters of the device grew, and the last download of its profile. It is a relative time ("3 hours ago"), with the exact UTC time on hover. "Never" means neither happened. An ended device shows its last value too.
+
+`/me` reads only the stored values and does not ask the bridges. Thus the value can be up to one activity check old, about 5 minutes. A person sees the times of their own devices only.
 
 ### Extend a device
 
@@ -1512,6 +1783,7 @@ API: `GET /enroll/people`, `POST /enroll/people/{subject}/lock` (body `{"reason"
 - The tailnet key is single-use, not reusable and not ephemeral. It has no tags, so the node gets only the ACL of its own user.
 - A person sees and revokes only their own devices.
 
+## Policy console (optional)
 
 Set `POLICY_DB` to serve `/policy` on the admin listener for the logins in `POLICY_ADMIN_USERS`. Use the console to edit the headscale policy, preview the diff, apply and confirm. An applied change reverts by itself after `POLICY_REVERT_SECONDS` unless you confirm it. This also covers a restart of this app during that time.
 
@@ -1526,6 +1798,162 @@ Confirm names the pending change. It succeeds only while headscale still serves 
 > **WARNING:** If the page shows a warning that the automatic revert continues to fail, check headscale. Then use Confirm or Revert now as the way out. Confirm keeps the change. Revert now tries the revert again.
 
 The console adds a "Policy" entry to the sidebar. Its Content-Security-Policy (`ui.PageCSP`, like every admin page) allows scripts and styles only from the files of the page: no inline script and no style attributes.
+
+### Policy map
+
+The policy map shows the live policy as a graph: who can reach what. The idea comes from
+[tailscale-network-topology-mapper](https://github.com/SimplyMinimal/tailscale-network-topology-mapper) by SimplyMinimal
+(Apache-2.0). node-control copies no code from that project. The design is in ADR 0005
+(`docs/adr/0005-policy-map-in-node-control.md`).
+
+The map has a page, the "Map" tab of the console (#429), and an API (#428).
+
+#### The Map tab
+
+The Map tab is `/policy/map`. The "Editor" and "Map" links at the top of the console change between the two tabs.
+The tab needs `policy.view`, the same as the console. It is read-only and available when the console is active
+(`POLICY_DB`). It needs no other variable.
+
+The tab shows the graph of `GET /policy/api/map`. Each selector is a node. Each path ("source can reach destination")
+is an arrow. These are the functions of the tab:
+
+| Function | How to use it |
+|---|---|
+| Pan, zoom and drag | Drag the background to pan. Use the mouse wheel or pinch to zoom. Drag a node to move it. |
+| Layout | Select "Force (cose)" (the default) or "Who → what (breadthfirst)". The page keeps the choice in the URL (`?layout=breadthfirst`). |
+| Search | Type a part of a name, a port or a protocol. The page highlights the nodes and paths that match and dims the other ones. |
+| Neighbours | Click a node. The page highlights the node, its paths and the nodes at their other ends. Click an arrow to highlight the path and its two ends. Click the background to stop the highlight. |
+| Tooltip | Put the pointer on a node or an arrow, or click it. A node shows its kind, members, owners, address, approvals and the number of paths. An arrow shows the access (protocol, ports, apps, SSH users), `via`, posture, and the rules with their line numbers (for example `acls[3], line 42`). |
+| Filter by kind | Click a kind (group, tag, user, host and so on) to hide or show its nodes. A hidden node also hides its paths. |
+| Fit | Click "Fit" to show the full graph. |
+| Table | Click "Table" to show the same paths as rows: source, destination, access and rules. Click a column head to sort. The search filters the rows. |
+
+The legend shows the colour of each kind. A dashed arrow is an SSH path. A node with a dashed border is a group, tag or
+host that no rule uses.
+
+The table view shows the same paths as the graph. Use it with a screen reader, because a screen reader cannot read the
+graph. The page opens in the table view on a narrow screen (760 px or less).
+
+If `truncated` is `true`, the page tells
+you that the map is cut. Then filter by kind, or use the table. If the graph cannot start, the page shows the table.
+
+The colours come from the tokens of `hl.css` (`--map-<kind>` in `static/map.css`). When the theme changes, the page
+reads them again and sets the graph style again.
+
+The graph library is the core of [Cytoscape.js](https://js.cytoscape.org/) 3.35.0 (MIT), with no extensions. The file
+is `internal/policy/static/vendor/cytoscape.min.js`, with its `LICENSE`. The page loads it from node-control, not from
+a CDN.
+
+`make vulncheck` and Dependabot do not see this file. `make check-vendored` (part of `make lint`) compares its
+version and SHA-256 with `static/vendor/VENDORED`. Thus a changed file fails CI. To update the library, do these steps:
+
+1. Download the npm tarball of the new release (`npm pack cytoscape@<version>`).
+2. Compare the tarball with the registry value (`npm view cytoscape@<version> dist.integrity`).
+3. Copy `package/dist/cytoscape.min.js` and `package/LICENSE` into `static/vendor/`.
+4. Write the new version and SHA-256 values in `static/vendor/VENDORED`.
+5. Run `make check-vendored` and `make test-node-control`.
+
+The page works under `ui.PageCSP`. Cytoscape.js usually adds an inline style element, which the CSP blocks. The
+page prevents this: its style sheet `static/map.css` has the ID that Cytoscape.js looks for.
+
+The test `TestMapPageRunsUnderPageCSP` loads the page in headless Chrome or Chromium and fails on a CSP violation. It needs a
+browser (`HEADLAMP_CHROME`, or `google-chrome` or `chromium` on `PATH`). Without a browser, the test does not run.
+With `HEADLAMP_BROWSER_TEST=require`, a missing browser fails the test.
+
+#### The API
+
+`GET /policy/api/map` returns the graph of the live policy. It needs `policy.view`, the same as the console. It changes
+nothing. It is available when the console is active (`POLICY_DB`).
+
+The graph has these parts:
+
+| Field | Content |
+|---|---|
+| `nodes` | One node for each selector: `id`, `kind`, `label`, `rule_types` (`acls`, `grants`, `ssh`). A group also has `members`, a tag has `owners`, a host has `address`. `approves` shows what the node approves in `autoApprovers` (`exit node`, `route <prefix>`). `unused` is `true` for a group, tag or host that no rule, approver, tag owner or group member list uses. |
+| `edges` | One edge for each source, destination and access: `from`, `to`, `proto`, `ports`, and as applicable `via`, `posture`, `apps`, `ssh_users`, `ssh_action`. `refs` gives the rules of the edge: `section`, `index` (from 0) and `line` (from 1). An edge has 20 references at most. |
+| `warnings` | The parts of the policy that the map cannot read. There are 100 warnings at most. After them, one more line gives the number of the other warnings. |
+| `truncated` | `true` when the map is cut. See the limits below. |
+| `updated_at` | The version of the live policy. |
+
+The node kinds are `group`, `tag`, `user`, `host`, `cidr`, `autogroup`, `internet` (`autogroup:internet`, the internet
+through an exit node), `any` (`*`) and `unknown`.
+
+The map has these limits. Above a limit, the map stops and sets `truncated` to `true`:
+
+| Limit | Value |
+|---|---|
+| Nodes | 1500 |
+| Edges | 3000 |
+| References of one edge | 20 |
+| Source, destination and access combinations that one map examines | 100000 |
+
+A selector that a rule gives two times counts one time.
+
+The map reads JSON and HuJSON (comments and trailing commas). headscale validates the policy. The map does not: it
+shows a warning for each part that it cannot read, and it never blocks an apply.
+
+The map gives these errors:
+
+| Status | Cause |
+|---|---|
+| 413 | The policy is larger than `POLICY_MAX_BYTES`. |
+| 422 | The policy is not a JSON or HuJSON object. Or headscale refuses the request: the answer gives the message of headscale. |
+| 502 | headscale does not answer, or its answer is not correct. |
+
+The map never logs policy text.
+
+#### Reachability diff of a draft
+
+`POST /policy/api/map/preview` compares a draft policy with the live policy (#431). It needs `policy.view`. It changes
+nothing. The body is the same as the body of the preview: `{"policy": "<text>"}`. The answer has the fields of the
+graph of the draft, and these fields:
+
+| Field | Content |
+|---|---|
+| `diff.added` | The edges of the draft that the live policy does not have. Each edge has the rule references of the draft. |
+| `diff.removed` | The edges of the live policy that the draft does not have. Each edge has the rule references of the live policy. |
+| `diff.changed` | The `from` and `to` pairs that have an added and a removed edge, for example new ports. |
+| `diff.removed_nodes` | The nodes of the removed edges that the draft does not have. |
+| `diff.members_added`, `diff.members_removed` | The group members (`group`, `member`) that the draft adds or removes. |
+| `diff.new_paths`, `diff.removed_paths` | The number of paths that the draft adds or removes. A path is an edge with each group replaced by its members. Thus a new group member gives new paths, but no new edge. |
+| `diff.paths_truncated` | `true` when a policy has more than 100000 paths. The numbers of paths are then too low. |
+| `live_truncated` | `true` when the map of the live policy is cut. The diff can then show edges that are not changes. |
+| `updated_at` | The version of the live policy. |
+
+An edge is the same in the two policies when all its fields are the same, but not its rule references. Thus a rule
+that only moves is not a change.
+
+When you push **Preview** in the console, the console also sends the draft to this API. Under the text diff, it shows
+a summary, for example "Reachability: 3 new paths, 1 removed path". Under the summary, it shows the added edges and
+members (`+`) and the removed edges and members (`-`), with their rule references. It shows 50 lines at most. If the
+API fails, the summary says "not available" and the text diff stays. The summary does not replace the check of
+headscale.
+
+The API gives the same errors as the map. These errors are also possible:
+
+| Status | Cause |
+|---|---|
+| 413 | The draft is larger than `POLICY_MAX_BYTES`. |
+| 422 | The body has no `policy`, the draft is empty, or the draft is not a JSON or HuJSON object. |
+
+The API never logs policy text.
+
+#### Selectors that match no node
+
+The Overview shows one `info` attention item for each tag, group and user of the live policy that matches no headscale
+node (#432). The rules that name such a selector apply to no node. The items obey these rules:
+
+- A tag matches a node that has the tag (both tag models).
+- A user matches a node of that user that has no tag. A user that is only a tag owner or a group member gets no item.
+- A group matches when one of its members matches.
+- The item goes away when a node matches the selector.
+- The item links to `/policy/map?select=<selector>`. The page comes with #429. Until then, the link gives 404.
+- You can acknowledge the item, as all attention items.
+- The Overview shows 20 items at most. The policy map shows all of them.
+- Only users with `policy.view` see the items.
+
+To find the items, node-control reads the policy, the nodes and the users from headscale each time the Overview loads.
+If one of these reads fails, the "Policy" line shows `unknown`.
 
 ## Funnel module (optional)
 
@@ -2088,7 +2516,7 @@ A task id matches `^[a-z0-9][a-z0-9._-]{0,63}$`. `config` and `secrets` are rese
 }
 ```
 
-A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/examples/private-repo/fly/node-control/tasks/tasks.example.json).
+A complete placeholder file is in [`examples/private-repo/fly/node-control/tasks/tasks.example.json`](https://github.com/valentinalexeev/headlamp/blob/v0.22.0/examples/private-repo/fly/node-control/tasks/tasks.example.json).
 
 | field | required | default and rules |
 |---|---|---|
@@ -2123,7 +2551,7 @@ A script is a CommonJS module that exports `run` (`module.exports = { run }` or 
 - `params` and `secrets` are objects.
 - `log(msg)` writes a line to the log tail of the run. That tail is visible only from `GET /v1/runs/{id}` (`log_tail`) of the runner itself. node-control does not keep or show it.
 
-The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
+The script returns a small JSON object. The runner refuses a result that is not an object or is larger than 4096 bytes (the run fails and says why). To fail the run, throw or return a rejected promise. The task-runner README gives details and the isolation of the container. A commented example is in [`examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js`](https://github.com/valentinalexeev/headlamp/blob/v0.22.0/examples/private-repo/fly/node-control/tasks/scripts/check-balance.example.js).
 
 The module scrubs secret values (replaced by `***`) from the reason and the result of the run before it keeps or shows them.
 
@@ -2344,7 +2772,7 @@ node-control keeps secrets encrypted in Redis, never returns them from the API, 
 
 ### Operations
 
-[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.21.2/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
+[`scripts/tasks.sh`](https://github.com/valentinalexeev/headlamp/blob/v0.22.0/scripts/tasks.sh) is the CLI client. It needs `curl` and `jq`, `sops` for secrets, and a tailnet node whose user is in `TASKS_ADMIN_USERS`. `NODE_CONTROL_URL` is the base URL. Keep the config, the scripts and the encrypted secrets in your private repo:
 
 ```
 tasks.sh check  --file tasks.json --scripts scripts     # validate on the server (dry run)
