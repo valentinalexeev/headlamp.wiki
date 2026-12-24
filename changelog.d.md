@@ -10,7 +10,7 @@ fails a pull request that does this, except a release branch (`release/*`) and a
 ## The file
 
 The name is `changelog.d/<issue>-<slug>.md`, for example `445-console-host.md`. The slug has lower-case letters,
-digits and `-`. Copy [`_template.md`](https://github.com/valentinalexeev/headlamp/blob/v0.22.1/changelog.d/_template.md). A file that starts with `_`, and this README, are not
+digits and `-`. Copy [`_template.md`](https://github.com/valentinalexeev/headlamp/blob/v0.22.2/changelog.d/_template.md). A file that starts with `_`, and this README, are not
 fragments.
 
 ```markdown

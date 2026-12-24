@@ -130,7 +130,7 @@ the agent removes expired entries and applies the config again.
 | `INGRESS_EGRESS_SOCKS` | empty: no self-test. `host:port` of the SOCKS port of the exit node (the `socks_listen` of `reality-ingress`, `127.0.0.1:1055`). The role sets it by default (#196) |
 | `INGRESS_EGRESS_URL` | empty: `https://www.gstatic.com/generate_204`. The `https` URL of the self-test. The agent sends one `HEAD` request a minute |
 | `INGRESS_EXIT_DNS` | empty: `https://1.1.1.1/dns-query,https://1.0.0.1/dns-query`. Comma-separated resolvers for the lookups of xray, through `via-exit`. Each is `https://<ipv4>/<path>` or `tcp://<ipv4>[:port]`. A name is not accepted, because its lookup leaves through the local network |
-| `INGRESS_NAME` | unset. Short label of this bridge, `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.22.1/apps/ingress-agent/[a-z0-9-]{0,30}[a-z0-9])?$`. Needed for `/v1/info` |
+| `INGRESS_NAME` | unset. Short label of this bridge, `^[a-z0-9](https://github.com/valentinalexeev/headlamp/blob/v0.22.2/apps/ingress-agent/[a-z0-9-]{0,30}[a-z0-9])?$`. Needed for `/v1/info` |
 | `INGRESS_HOST` | unset. Public DNS name of the bridge (lowercase, no scheme, port or path). Needed for `/v1/info` |
 | `INGRESS_PORT` | `443`. Public port, 1-65535 |
 | `INGRESS_SNI` | `INGRESS_HOST`. Reality server name, same format as the host |
